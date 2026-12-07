@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Chrome manifest version (defaults to package.json)
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run typecheck
+      - run: bun run test
+      - run: bunx --no-install playwright install --with-deps chromium
+      - run: sudo apt-get install --yes --no-install-recommends xvfb xauth xdotool
+      - run: bun run test:browser
+
+  package:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        lane: [dev, prod]
+    env:
+      NAMEFI_EXTENSION_CHANNEL: ${{ matrix.lane }}
+      NAMEFI_EXTENSION_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - name: Verify reproducible ZIP
+        id: package
+        run: |
+          set -euo pipefail
+          bun run package "$RUNNER_TEMP/first.zip"
+          (umask 077; TZ=Pacific/Honolulu bun run package "$RUNNER_TEMP/second.zip")
+          cmp "$RUNNER_TEMP/first.zip" "$RUNNER_TEMP/second.zip"
+          version=$(unzip -p "$RUNNER_TEMP/first.zip" manifest.json | jq -er '.version')
+          file="domain-connector-$NAMEFI_EXTENSION_CHANNEL-$version.zip"
+          mv "$RUNNER_TEMP/first.zip" "$RUNNER_TEMP/$file"
+          printf 'path=%s\n' "$RUNNER_TEMP/$file" >> "$GITHUB_OUTPUT"
+          printf 'Commit %s\n\nSHA-256 %s\n' "$GITHUB_SHA" \
+            "$(cd "$RUNNER_TEMP" && sha256sum "$file")" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.package.outputs.path }}
+          archive: false
+          if-no-files-found: error
