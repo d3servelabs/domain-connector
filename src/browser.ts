@@ -1,15 +1,8 @@
 import type { BrowserConnectionCapabilities } from './bridge/browser-extension-bridge';
 import type { BrowserConnectionProvider } from './bridge/browser-connection-providers';
-import {
-  type AutomationProgress,
-  setAutomationIndicator,
-} from './automation-indicator';
+import { setAutomationIndicator } from './automation-indicator';
 
 declare const GUIDED_EXTENSION_NAME: string;
-
-export function automationStatus() {
-  return `${GUIDED_EXTENSION_NAME} is working`;
-}
 
 export type Tab = {
   id?: number;
@@ -81,10 +74,7 @@ type WorkerChrome = {
     };
     onRemoved: { addListener(listener: (id: number) => void): void };
   };
-  windows: {
-    get(id: number): Promise<{ focused: boolean }>;
-    update(id: number, options: { focused: true }): Promise<unknown>;
-  };
+  windows: { get(id: number): Promise<{ focused: boolean }> };
   permissions: {
     contains(options: { origins: string[] }): Promise<boolean>;
     request(options: { origins: string[] }): Promise<boolean>;
@@ -140,22 +130,6 @@ export const chrome = (
   globalThis as typeof globalThis & { chrome: WorkerChrome }
 ).chrome;
 
-export function updateAutomationIndicator(
-  tabId: number,
-  operationId: string,
-  progress?: AutomationProgress,
-  documentId?: string,
-) {
-  return chrome.scripting.executeScript({
-    target: documentId
-      ? { tabId, documentIds: [documentId] }
-      : { tabId, frameIds: [0] },
-    world: 'ISOLATED',
-    func: setAutomationIndicator,
-    args: progress ? [operationId, progress] : [operationId],
-  });
-}
-
 export async function runDashboardScript<T, Args extends unknown[]>(
   tabId: number,
   origin: string,
@@ -163,9 +137,11 @@ export async function runDashboardScript<T, Args extends unknown[]>(
   ...args: Args
 ) {
   const operationId = crypto.randomUUID();
-  const [document] = await updateAutomationIndicator(tabId, operationId, {
-    origin,
-    label: automationStatus(),
+  const [document] = await chrome.scripting.executeScript({
+    target: { tabId, frameIds: [0] },
+    world: 'ISOLATED',
+    func: setAutomationIndicator,
+    args: [operationId, origin, `${GUIDED_EXTENSION_NAME} is working`],
   });
   if (!document?.result) return;
 
@@ -179,13 +155,15 @@ export async function runDashboardScript<T, Args extends unknown[]>(
     });
     return frame?.result;
   } finally {
-    await updateAutomationIndicator(
-      tabId,
-      operationId,
-      undefined,
-      document.documentId,
-    ).catch(() => {
-      // The original document may already have navigated or closed.
-    });
+    await chrome.scripting
+      .executeScript({
+        target,
+        world: 'ISOLATED',
+        func: setAutomationIndicator,
+        args: [operationId],
+      })
+      .catch(() => {
+        // The original document may already have navigated or closed.
+      });
   }
 }

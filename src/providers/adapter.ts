@@ -11,7 +11,6 @@ export type ReviewAttempt = {
 export type ProviderAttempt = ReviewAttempt & {
   provider: BrowserConnectionProvider;
   resourceId?: string;
-  completed?: true;
 };
 
 export type ReviewContext = {

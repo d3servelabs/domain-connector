@@ -19,7 +19,6 @@ import {
   browserConnectionCapabilitiesCommand,
   type BrowserConnectionLaunchCommand,
   type BrowserConnectionLaunchReply,
-  type BrowserConnectionReviewHandoffCommand,
   type BrowserConnectionStartCommand,
   type BrowserConnectionStartReply,
   browserConnectionLauncherPath,
@@ -635,11 +634,7 @@ async function openReview(context: BrowserContext, source: Page, url: string) {
 
 async function send<Reply = VercelBridgeReply>(
   page: Page,
-  command:
-    | VercelBridgeCommand
-    | ResendBridgeCommand
-    | RenderBridgeCommand
-    | BrowserConnectionReviewHandoffCommand,
+  command: VercelBridgeCommand | ResendBridgeCommand | RenderBridgeCommand,
 ) {
   return page.evaluate(async (data) => {
     const params = new URLSearchParams(location.hash.slice(1));
@@ -718,19 +713,16 @@ async function waitForAutomaticReview(
   );
 }
 
-async function foregroundTab(worker: Worker, review: Page) {
+async function reviewTabIsActive(worker: Worker, review: Page) {
   const launch = parseBrowserConnectionReviewFragment(
     new URL(review.url()).hash,
   );
   assert(launch);
   return worker.evaluate(async (id) => {
     const { tabs } = (globalThis as WorkerGlobals).chrome;
-    const provider = await tabs.get(id);
-    if (provider.openerTabId === undefined)
-      throw Error('Missing launch opener');
-    const opener = await tabs.get(provider.openerTabId);
-    if (provider.active) return 'provider';
-    return opener.active ? 'review' : 'other';
+    const { openerTabId } = await tabs.get(id);
+    if (openerTabId === undefined) throw Error('Missing launch opener');
+    return (await tabs.get(openerTabId)).active;
   }, launch.providerTabId);
 }
 
@@ -1128,8 +1120,6 @@ async function checkCustomBridge(port: number, resend: string) {
     );
     await partner.getByRole('link', { name: hostname }).click();
     await waitForAutomaticReview(review, extension, launchId);
-    await review.waitForFunction(() => document.hasFocus());
-    assert.equal(await foregroundTab(worker, review), 'review');
     const url = new URL(review.url());
     assert.equal(
       url.pathname,
@@ -1444,7 +1434,6 @@ try {
         version: 1,
         provider: 'vercel',
         zoneName,
-        deferReviewFocus: true,
         website: { hostname: www, redirectFrom: zoneName },
       },
       `${provider}/dashboard`,
@@ -1468,15 +1457,12 @@ try {
     await website.getByRole('link', { name: 'Website' }).click();
     await website.waitForURL(`${provider}${websiteRoute}`);
     await waitForAutomaticReview(websiteReview, extension, launchId);
+    assert.equal(await reviewTabIsActive(worker, websiteReview), true);
     await websiteReview.waitForURL(`${dnsDashboard}/domains/connect/vercel#*`);
     const guided = await send(websiteReview, { action: 'context' });
     assert(guided.ok && guided.website);
     assert.equal(guided.zoneName, zoneName);
     assert.deepEqual(guided.website, websiteAddress);
-    assert.equal(guided.deferReviewFocus, true);
-    const indicator = website.getByTestId('extension.automation.indicator');
-    await indicator.waitFor();
-    assert.equal(await foregroundTab(worker, websiteReview), 'provider');
     assert.equal(context.pages().length, tabsBeforeReview);
     assert.deepEqual(
       await send(websiteReview, {
@@ -1542,46 +1528,6 @@ try {
         pairReady.dashboard.httpsReady === true,
       JSON.stringify(pairReady),
     );
-
-    const handoff = (
-      outcome: BrowserConnectionReviewHandoffCommand['outcome'],
-    ) =>
-      send<{ ok: boolean }>(websiteReview, {
-        action: 'review-handoff',
-        outcome,
-      });
-    assert((await handoff('failed')).ok);
-    assert.equal(await foregroundTab(worker, websiteReview), 'review');
-
-    await website.bringToFront();
-    assert((await handoff('provider-input')).ok);
-    assert.equal(await foregroundTab(worker, websiteReview), 'provider');
-    await website.reload();
-    await indicator.waitFor();
-
-    const other = await context.newPage();
-    await other.bringToFront();
-    assert((await handoff('ready')).ok);
-    assert.equal(await foregroundTab(worker, websiteReview), 'other');
-    await website.bringToFront();
-    // The accessible button lives in a closed shadow root.
-    const inspector = await context.newCDPSession(website);
-    const { nodes } = await inspector.send('Accessibility.getFullAXTree');
-    const action = nodes.find(
-      (node) =>
-        node.role?.value === 'button' && node.name?.value === 'Review DNS',
-    );
-    assert(action?.backendDOMNodeId);
-    await inspector.send('DOM.focus', {
-      backendNodeId: action.backendDOMNodeId,
-    });
-    await website.keyboard.press('Enter');
-    await inspector.detach();
-    await websiteReview.waitForFunction(() => document.hasFocus());
-    assert.equal(await foregroundTab(worker, websiteReview), 'review');
-    await other.close();
-    assert((await send(websiteReview, { action: 'finish' })).ok);
-    await indicator.waitFor({ state: 'hidden' });
 
     await website.goto(provider + legacyWebsiteRoute);
     const legacyReview = await openReview(
@@ -1708,7 +1654,11 @@ try {
     assert(renderPrepared);
     assert.equal(await renderField.inputValue(), hostname);
     await renderForm.getByRole('button', { name: 'Add Custom Domain' }).click();
+    const unrelated = await context.newPage();
+    await unrelated.bringToFront();
     await waitForAutomaticReview(renderReview, extension, renderLaunchId);
+    assert.equal(await reviewTabIsActive(worker, renderReview), false);
+    await unrelated.close();
     await renderReview.waitForURL(`${dnsDashboard}/domains/connect/render#*`);
     assert.deepEqual(
       await send<RenderBridgeReply>(renderReview, { action: 'inspect' }),

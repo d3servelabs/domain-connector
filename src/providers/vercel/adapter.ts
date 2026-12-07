@@ -11,13 +11,14 @@ import {
   isHostname,
   type ProviderAdapter,
   type ProviderAttempt,
+  type ReviewAttempt,
   type ReviewContext,
 } from '../adapter';
 import { runVercelDashboard } from './dashboard';
 
 const slug = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 
-type VercelAttempt = ProviderAttempt & {
+type VercelAttempt = ReviewAttempt & {
   provider: 'vercel';
   project: VercelProject;
   website?: VercelHostname;
@@ -25,6 +26,7 @@ type VercelAttempt = ProviderAttempt & {
   records?: VercelRecord[];
   submissionPending: boolean;
   submissionStartedAt?: number;
+  completed?: true;
 };
 
 function getProject(url: URL): VercelProject | null {
