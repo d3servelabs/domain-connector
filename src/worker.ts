@@ -23,9 +23,9 @@ import {
   type AccessReply,
   automationStatus,
   chrome,
-  setGuidedIndicator,
   type Sender,
   type Tab,
+  updateAutomationIndicator,
 } from './browser';
 import {
   isHostname,
@@ -88,7 +88,7 @@ type StartIntent = StartRequest &
     expiresAt: number;
     needsAccess: boolean;
     reviewPath?: string;
-    handoffOutcome?: BrowserConnectionReviewHandoffCommand['outcome'] | 'done';
+    handoffOutcome?: BrowserConnectionReviewHandoffCommand['outcome'];
     preparation?: { resourceId: string; needsInput?: true };
   };
 
@@ -201,48 +201,40 @@ async function getLaunch(providerTabId: number) {
     return launch;
 }
 
-function providerPage(launch: StartIntent, tab: Tab) {
-  const href = committedTabUrl(tab);
-  if (!href) return;
-  const url = new URL(href);
-  if (url.origin !== providerOrigin(launch.provider)) return;
-  return url;
-}
-
-function matchesGuidedProject(
+function guidedProviderPage(
   launch: StartIntent,
-  url: URL,
+  tab: Tab,
   attempt: ProviderAttempt | undefined,
 ) {
+  const href = committedTabUrl(tab);
+  if (!href || attempt?.id !== launch.id) return;
+  const url = new URL(href);
+  if (url.origin !== providerOrigin(launch.provider)) return;
   // The provider may open its add-domain dialog with a query parameter.
-  return (
-    attempt?.id === launch.id &&
+  if (
+    launch.handoffOutcome === 'provider-input' ||
     adapters[launch.provider].matches(
       new URL(url.pathname, url.origin),
       attempt,
     )
-  );
+  )
+    return url;
 }
 
 async function showGuidedProgress(providerTabId: number) {
   const launch = await getLaunch(providerTabId);
   if (!launch?.deferReviewFocus || !launch.reviewPath) return;
-  const [tab, attempt] = await Promise.all([
-    chrome.tabs.get(providerTabId),
+  const tab = await chrome.tabs.get(providerTabId);
+  if (tab.status !== 'complete') return;
+  const { id, expiresAt, handoffOutcome } = launch;
+  const [latest, attempt] = await Promise.all([
+    getLaunch(providerTabId),
     readSession<ProviderAttempt>(keyFor(providerTabId)),
   ]);
-  const url = providerPage(launch, tab);
-  if (!url || tab.status !== 'complete') return;
-  const { id, expiresAt, handoffOutcome } = launch;
-  const latest = await getLaunch(providerTabId);
   if (latest?.id !== id || latest.handoffOutcome !== handoffOutcome) return;
-  if (
-    handoffOutcome === 'done' ||
-    expiresAt <= Date.now() ||
-    (handoffOutcome !== 'provider-input' &&
-      !matchesGuidedProject(launch, url, attempt))
-  ) {
-    await setGuidedIndicator(providerTabId, id);
+  const url = guidedProviderPage(launch, tab, attempt);
+  if (!url || attempt?.completed || expiresAt <= Date.now()) {
+    await updateAutomationIndicator(providerTabId, id);
     return;
   }
   const provider = browserConnectionProviders[launch.provider].name;
@@ -257,7 +249,7 @@ async function showGuidedProgress(providerTabId: number) {
         : handoffOutcome === 'failed'
           ? { label: 'Setup needs attention', actionLabel: 'Check setup' }
           : { label: automationStatus() };
-  await setGuidedIndicator(providerTabId, id, {
+  await updateAutomationIndicator(providerTabId, id, {
     origin: url.origin,
     expiresAt,
     ...copy,
@@ -274,12 +266,10 @@ async function focusGuidedReview(launch: StartIntent, automatic: boolean) {
     readSession<ProviderAttempt>(keyFor(launch.providerTabId)),
   ]);
   const provider = await chrome.tabs.get(launch.providerTabId);
-  const url = providerPage(launch, provider);
-  if (latest?.id !== launch.id || latest.expiresAt <= Date.now() || !url)
-    return false;
   if (
-    latest.handoffOutcome !== 'provider-input' &&
-    !matchesGuidedProject(latest, url, attempt)
+    latest?.id !== launch.id ||
+    latest.expiresAt <= Date.now() ||
+    !guidedProviderPage(latest, provider, attempt)
   )
     return false;
   if (automatic && (!provider.active || provider.windowId !== opener.windowId))
@@ -298,20 +288,15 @@ async function completeReviewHandoff(launch: StartIntent, outcome: unknown) {
   )
     return { ok: false };
   if (!launch.deferReviewFocus || !launch.reviewPath) return { ok: false };
-  if (launch.handoffOutcome === outcome || launch.handoffOutcome === 'done')
+  if (launch.handoffOutcome === outcome || launch.handoffOutcome === 'ready')
     return { ok: true };
-  const { id, providerTabId } = launch;
+  const { providerTabId } = launch;
   await chrome.storage.session.set({
     [launchKeyFor(providerTabId)]: { ...launch, handoffOutcome: outcome },
   });
-  const focused =
-    outcome !== 'provider-input' &&
-    (await focusGuidedReview(launch, true).catch(() => false));
-  if (focused) {
-    await setGuidedIndicator(providerTabId, id).catch(() => {});
-  } else {
-    await showGuidedProgress(providerTabId).catch(() => {});
-  }
+  if (outcome !== 'provider-input')
+    await focusGuidedReview(launch, true).catch(() => {});
+  await showGuidedProgress(providerTabId).catch(() => {});
   return { ok: true };
 }
 
@@ -519,7 +504,7 @@ async function discardLaunch({ id, providerTabId }: LaunchRef) {
     keys.push(attemptKey);
   await chrome.storage.session.remove(keys);
   if (launch.deferReviewFocus)
-    await setGuidedIndicator(providerTabId, id).catch(() => {});
+    await updateAutomationIndicator(providerTabId, id).catch(() => {});
 }
 
 async function launchStatus(
@@ -739,18 +724,8 @@ async function handle(
     );
     if (result.ok && launch?.deferReviewFocus) {
       if (action === 'context') return { ...result, deferReviewFocus: true };
-      if (action === 'finish' && launch.handoffOutcome === 'ready') {
-        const latest = await getLaunch(providerTabId);
-        if (latest?.id === launch.id && latest.handoffOutcome === 'ready') {
-          await chrome.storage.session.set({
-            [launchKeyFor(providerTabId)]: {
-              ...latest,
-              handoffOutcome: 'done',
-            },
-          });
-          await setGuidedIndicator(providerTabId, launch.id).catch(() => {});
-        }
-      }
+      if (action === 'finish')
+        await showGuidedProgress(providerTabId).catch(() => {});
     }
     return result;
   } catch {
@@ -863,23 +838,20 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   })().catch(() => {});
 });
 
-async function openGuidedReview(message: unknown, sender: Sender) {
+async function openGuidedReview(launchId: unknown, sender: Sender) {
   const tabId = sender.tab?.id;
   if (
     tabId === undefined ||
     sender.frameId !== 0 ||
     !sender.url ||
-    !message ||
-    typeof message !== 'object' ||
-    !('launchId' in message) ||
-    typeof message.launchId !== 'string'
+    typeof launchId !== 'string'
   )
     return { ok: false };
   const launch = await getLaunch(tabId);
   if (
     !launch?.deferReviewFocus ||
     !launch.reviewPath ||
-    launch.id !== message.launchId ||
+    launch.id !== launchId ||
     new URL(sender.url).origin !== providerOrigin(launch.provider) ||
     !(await hasDashboardConsent())
   )
@@ -894,9 +866,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     'action' in message &&
     message.action === 'open-guided-review'
   ) {
-    void openGuidedReview(message, sender).then(respond, () =>
-      respond({ ok: false }),
-    );
+    void openGuidedReview(
+      'launchId' in message ? message.launchId : undefined,
+      sender,
+    ).then(respond, () => respond({ ok: false }));
     return true;
   }
   const accessTabId = sender.tab?.id;

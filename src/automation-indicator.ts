@@ -1,14 +1,18 @@
+export type AutomationProgress = {
+  origin: string;
+  label: string;
+  expiresAt?: number;
+  actionLabel?: string;
+};
+
 // Chrome serializes injected functions without their module scope.
 export function setAutomationIndicator(
   operationId: string,
-  origin?: string,
-  label?: string,
-  guided?: { expiresAt: number; actionLabel?: string },
+  progress?: AutomationProgress,
 ) {
   type Entry = {
-    label: string;
+    progress: AutomationProgress;
     timer: number;
-    guided?: { expiresAt: number; actionLabel?: string };
   };
   const realm = globalThis as typeof globalThis & {
     chrome: { runtime: { sendMessage(message: unknown): Promise<unknown> } };
@@ -19,10 +23,10 @@ export function setAutomationIndicator(
       operations: Map<string, Entry>;
     };
   };
-  if (origin && (location.origin !== origin || !document.body || !label))
+  if (progress && (location.origin !== progress.origin || !document.body))
     return false;
 
-  if (origin && !realm.domainConnectorActivity) {
+  if (progress && !realm.domainConnectorActivity) {
     const host = document.createElement('div');
     host.dataset.testid = 'extension.automation.indicator';
     host.style.cssText =
@@ -90,20 +94,22 @@ export function setAutomationIndicator(
 
   const render = () => {
     const entries = [...activity.operations.entries()];
-    const current = entries.find(([, entry]) => entry.guided) ?? entries.at(-1);
+    const current =
+      entries.find(([, entry]) => entry.progress.expiresAt !== undefined) ??
+      entries.at(-1);
     if (!current) {
       activity.host.remove();
       delete realm.domainConnectorActivity;
       return;
     }
     const [id, entry] = current;
-    const actionLabel = entry.guided?.actionLabel;
+    const { label, actionLabel = '' } = entry.progress;
     activity.status.className = actionLabel ? 'announcer' : 'badge progress';
-    if (activity.status.textContent !== entry.label)
-      activity.status.textContent = entry.label;
+    if (activity.status.textContent !== label)
+      activity.status.textContent = label;
     activity.action.hidden = !actionLabel;
-    if (activity.action.textContent !== (actionLabel ?? ''))
-      activity.action.textContent = actionLabel ?? '';
+    if (activity.action.textContent !== actionLabel)
+      activity.action.textContent = actionLabel;
     activity.action.onclick = actionLabel
       ? (event) => {
           if (event.isTrusted)
@@ -118,21 +124,23 @@ export function setAutomationIndicator(
     render();
   };
   const previous = activity.operations.get(operationId);
-  if (!origin && !previous) return false;
+  const current = progress ?? previous?.progress;
+  if (!current) return false;
   clearTimeout(previous?.timer);
-  if (!origin && previous?.guided) remove();
-  else {
-    const timeout = guided
-      ? Math.max(0, guided.expiresAt - Date.now())
-      : origin
+  if (!progress && current.expiresAt !== undefined) {
+    remove();
+    return true;
+  }
+  const timeout =
+    current.expiresAt !== undefined
+      ? Math.max(0, current.expiresAt - Date.now())
+      : progress
         ? 60_000
         : 900;
-    activity.operations.set(operationId, {
-      label: label ?? previous?.label ?? '',
-      timer: window.setTimeout(remove, timeout),
-      guided,
-    });
-    render();
-  }
+  activity.operations.set(operationId, {
+    progress: current,
+    timer: window.setTimeout(remove, timeout),
+  });
+  render();
   return true;
 }

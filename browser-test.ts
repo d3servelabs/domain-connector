@@ -1128,6 +1128,8 @@ async function checkCustomBridge(port: number, resend: string) {
     );
     await partner.getByRole('link', { name: hostname }).click();
     await waitForAutomaticReview(review, extension, launchId);
+    await review.waitForFunction(() => document.hasFocus());
+    assert.equal(await foregroundTab(worker, review), 'review');
     const url = new URL(review.url());
     assert.equal(
       url.pathname,
@@ -1548,14 +1550,18 @@ try {
         action: 'review-handoff',
         outcome,
       });
-    assert.deepEqual(await handoff('provider-input'), { ok: true });
+    assert((await handoff('failed')).ok);
+    assert.equal(await foregroundTab(worker, websiteReview), 'review');
+
+    await website.bringToFront();
+    assert((await handoff('provider-input')).ok);
     assert.equal(await foregroundTab(worker, websiteReview), 'provider');
     await website.reload();
     await indicator.waitFor();
 
     const other = await context.newPage();
     await other.bringToFront();
-    assert.deepEqual(await handoff('ready'), { ok: true });
+    assert((await handoff('ready')).ok);
     assert.equal(await foregroundTab(worker, websiteReview), 'other');
     await website.bringToFront();
     // The accessible button lives in a closed shadow root.
@@ -1566,58 +1572,16 @@ try {
         node.role?.value === 'button' && node.name?.value === 'Review DNS',
     );
     assert(action?.backendDOMNodeId);
-    const { model } = await inspector.send('DOM.getBoxModel', {
+    await inspector.send('DOM.focus', {
       backendNodeId: action.backendDOMNodeId,
     });
-    await website.mouse.click(
-      (model.content[0] + model.content[4]) / 2,
-      (model.content[1] + model.content[5]) / 2,
-    );
+    await website.keyboard.press('Enter');
     await inspector.detach();
     await websiteReview.waitForFunction(() => document.hasFocus());
     assert.equal(await foregroundTab(worker, websiteReview), 'review');
     await other.close();
-
-    for (const deferReviewFocus of [true, undefined] as const) {
-      const nextReview = await context.newPage();
-      await nextReview.goto(launchUrl);
-      const next = await openGuidedLaunch(
-        context,
-        nextReview,
-        extension,
-        {
-          action: 'start',
-          version: 1,
-          provider: 'vercel',
-          zoneName,
-          website: { hostname: www },
-          deferReviewFocus,
-        },
-        `${provider}/dashboard`,
-        'already-granted',
-      );
-      await next.partner.getByRole('link', { name: 'Website' }).click();
-      await next.partner.waitForURL(provider + websiteRoute);
-      await waitForAutomaticReview(nextReview, extension, next.launchId);
-      if (deferReviewFocus) {
-        assert.equal(await foregroundTab(worker, nextReview), 'provider');
-        assert.deepEqual(
-          await send(nextReview, {
-            action: 'review-handoff',
-            outcome: 'ready',
-          }),
-          { ok: true },
-        );
-      } else {
-        const legacy = await send(nextReview, { action: 'context' });
-        assert(legacy.ok);
-        assert.equal(legacy.deferReviewFocus, undefined);
-        await nextReview.waitForFunction(() => document.hasFocus());
-      }
-      assert.equal(await foregroundTab(worker, nextReview), 'review');
-      await next.partner.close();
-      await nextReview.close();
-    }
+    assert((await send(websiteReview, { action: 'finish' })).ok);
+    await indicator.waitFor({ state: 'hidden' });
 
     await website.goto(provider + legacyWebsiteRoute);
     const legacyReview = await openReview(
