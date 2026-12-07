@@ -39,7 +39,10 @@ async function showDomainConnectReview(
   if (!entry || entry.expiresAt <= Date.now()) return;
   const link = parseDomainConnectLink(entry.link);
   if (!link) return;
-  description.textContent = `Continue to ${link.origin} to review and approve DNS changes for ${link.domain}.`;
+  const selection = link.address
+    ? `${link.address} in ${link.domain}`
+    : link.domain;
+  description.textContent = `Continue to ${link.origin} to review DNS changes for ${selection}.`;
   allow.textContent = 'Continue to DNS provider';
   allow.hidden = false;
   allow.disabled = false;

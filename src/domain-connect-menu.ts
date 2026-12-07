@@ -29,7 +29,8 @@ async function openReview(tabId: number, link: string) {
   const page = chrome.runtime.getURL('connect.html');
   const id = crypto.randomUUID();
   const key = domainConnectReviewKey(id);
-  if (!key || !parseDomainConnectLink(link)) {
+  const request = parseDomainConnectLink(link);
+  if (!key || !request) {
     await chrome.tabs.update(tabId, { url: `${page}#domain-connect` });
     return;
   }
@@ -37,8 +38,14 @@ async function openReview(tabId: number, link: string) {
     [key]: { link, expiresAt: Date.now() + domainConnectReviewLifetimeMs },
   });
   try {
-    // Keep the initiating tab so services can read their tab-scoped callback state.
-    await chrome.tabs.update(tabId, { url: `${page}#${id}` });
+    const url = `${page}#${id}`;
+    if (request.hasCallback) {
+      // Service callbacks can depend on session storage in the initiating tab.
+      await chrome.tabs.update(tabId, { url });
+    } else {
+      // A provider may finish by closing its tab when there is no callback.
+      await chrome.tabs.create({ url, openerTabId: tabId });
+    }
   } catch (error) {
     await chrome.storage.session.remove(key);
     throw error;

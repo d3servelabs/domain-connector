@@ -5,7 +5,12 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { chromium, type BrowserContext, type Page } from 'playwright';
+import {
+  chromium,
+  type BrowserContext,
+  type Page,
+  type Worker,
+} from 'playwright';
 import type { HostedSiteBridgeReply } from './src/bridge/browser-connection/hosted-site';
 import {
   type BrowserConnectionCapabilities,
@@ -585,7 +590,26 @@ const delay = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 async function clickToolbar(context: BrowserContext, source: Page) {
   await source.bringToFront();
-  const opening = context.waitForEvent('page', { timeout: 8000 });
+  // CDP selects the tab. Xvfb also needs the browser window to own keyboard focus.
+  await exec('xdotool', [
+    'search',
+    '--onlyvisible',
+    '--limit',
+    '1',
+    '--class',
+    'chrom(ium|e)',
+    'windowfocus',
+    '--sync',
+    '%1',
+  ]);
+  const opening = context
+    .waitForEvent('page', { timeout: 8000 })
+    .catch((cause) => {
+      throw new Error(
+        `The toolbar action did not open a tab from ${source.url()}.`,
+        { cause },
+      );
+    });
   await exec('xdotool', ['key', '--clearmodifiers', 'alt+shift+y']);
   return opening;
 }
@@ -730,6 +754,142 @@ async function openNamefiLaunch(
   }
   await partner.waitForURL(providerDashboard);
   return { partner, launchId: launched.launchId };
+}
+
+async function checkDomainConnectApproval(
+  context: BrowserContext,
+  worker: Worker,
+  consentUrl: string,
+) {
+  const service = 'https://service.example';
+  await context.route(`${service}/**`, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<h1>Service dashboard</h1>',
+    }),
+  );
+
+  const scenarios = [
+    {
+      origin: 'https://dns-provider.example',
+      prefix: '/dc',
+      host: 'www',
+      approves: true,
+    },
+    {
+      origin: 'https://other-dns.example',
+      prefix: '',
+      host: '',
+      approves: false,
+    },
+  ];
+  for (const { origin, prefix, host, approves } of scenarios) {
+    const callback = `${service}/callback`;
+    const path = `${prefix}/v2/domainTemplates/providers/service.example/services/web/apply`;
+    const link = `${origin}${path}?domain=example.com${host ? `&host=${host}` : ''}&redirect_uri=${encodeURIComponent(callback)}&state=hello%2f+ok&key=_key&sig=a%2Bb%3D`;
+    const address = host ? `${host}.example.com` : 'example.com';
+    const state = new URL(link).searchParams.get('state') ?? '';
+    let consentVisits = 0;
+    let dnsChanges = 0;
+    await context.route(`${origin}/**`, async (route) => {
+      const request = route.request();
+      if (request.method() === 'GET') {
+        assert.equal(request.url(), link);
+        consentVisits++;
+        await route.fulfill({
+          contentType: 'text/html',
+          body: `<h1>Review DNS changes</h1><p>${address}</p>
+            <form action="/decision" method="post">
+              <button name="change" value="approve">Approve DNS changes</button>
+              <button name="change" value="decline">Decline</button>
+            </form>`,
+        });
+        return;
+      }
+      assert.equal(request.method(), 'POST');
+      assert.equal(request.url(), `${origin}/decision`);
+      const change = new URLSearchParams(request.postData() ?? '').get(
+        'change',
+      );
+      assert.equal(change, approves ? 'approve' : 'decline');
+      const result = new URL(callback);
+      result.searchParams.set('state', state);
+      if (change === 'approve') dnsChanges++;
+      else {
+        result.searchParams.set('error', 'access_denied');
+        result.searchParams.set('error_description', 'user_cancel');
+      }
+      await route.fulfill({ status: 303, headers: { location: result.href } });
+    });
+
+    const providerReview = await context.newPage();
+    await providerReview.goto(`${service}/start`);
+    await providerReview.evaluate(
+      (state) => sessionStorage.setItem('connectionState', state),
+      state,
+    );
+    const reviewId = crypto.randomUUID();
+    const key = domainConnectReviewKey(reviewId);
+    assert(key);
+    await worker.evaluate(
+      async ({ key, link }) => {
+        const { storage } = (globalThis as WorkerGlobals).chrome;
+        await storage.session.set({
+          [key]: { link, expiresAt: Date.now() + 30_000 },
+        });
+      },
+      { key, link },
+    );
+    await providerReview.goto(`${consentUrl}#${reviewId}`);
+    const continueButton = providerReview.getByRole('button', {
+      name: 'Continue to DNS provider',
+    });
+    await continueButton.waitFor();
+    assert.equal(
+      await providerReview.getByRole('status').innerText(),
+      `Continue to ${origin} to review DNS changes for ${host ? `${address} in example.com` : address}.`,
+    );
+    assert.equal(consentVisits, 0);
+    assert.equal(
+      await worker.evaluate(async (key) => {
+        return (
+          await (globalThis as WorkerGlobals).chrome.storage.session.get(key)
+        )[key];
+      }, key),
+      undefined,
+    );
+
+    await continueButton.click();
+    await providerReview
+      .getByRole('heading', { name: 'Review DNS changes' })
+      .waitFor();
+    assert.equal(consentVisits, 1);
+    assert.equal(dnsChanges, 0);
+    await providerReview
+      .getByRole('button', {
+        name: approves ? 'Approve DNS changes' : 'Decline',
+      })
+      .click();
+    await providerReview.waitForURL(`${callback}?*`);
+    const result = new URL(providerReview.url());
+    assert.equal(result.searchParams.get('state'), state);
+    assert.equal(
+      result.searchParams.get('error'),
+      approves ? null : 'access_denied',
+    );
+    assert.equal(
+      result.searchParams.get('error_description'),
+      approves ? null : 'user_cancel',
+    );
+    assert.equal(
+      await providerReview.evaluate(() =>
+        sessionStorage.getItem('connectionState'),
+      ),
+      state,
+    );
+    assert.equal(dnsChanges, approves ? 1 : 0);
+    await providerReview.close();
+  }
 }
 
 try {
@@ -1500,57 +1660,10 @@ try {
       { ok: false, reason: 'expired' },
     );
 
-    // A DNS provider outside the dashboard catalog can host the consent flow.
-    const link =
-      'https://dns-provider.example/dc/v2/domainTemplates/providers/site.example/services/web/apply?domain=example.com&state=hello%2f+ok&sig=a%2Bb%3D&key=_key';
-    const reviewId = crypto.randomUUID();
-    const key = domainConnectReviewKey(reviewId);
-    assert(key);
-    await worker.evaluate(
-      async ({ key, link }) => {
-        const { storage } = (globalThis as WorkerGlobals).chrome;
-        await storage.session.set({
-          [key]: { link, expiresAt: Date.now() + 30_000 },
-        });
-      },
-      { key, link },
-    );
-    let consentVisits = 0;
-    await context.route('https://dns-provider.example/**', async (route) => {
-      consentVisits++;
-      assert.equal(route.request().url(), link);
-      await route.fulfill({
-        contentType: 'text/html',
-        body: '<h1>Review DNS changes</h1>',
-      });
-    });
-    const providerReview = await context.newPage();
-    await providerReview.goto(`${consentUrl}#${reviewId}`);
-    const continueButton = providerReview.getByRole('button', {
-      name: 'Continue to DNS provider',
-    });
-    await continueButton.waitFor();
-    assert.match(
-      await providerReview.getByRole('status').innerText(),
-      /https:\/\/dns-provider\.example.*example\.com/,
-    );
-    assert.equal(consentVisits, 0);
-    assert.equal(
-      await worker.evaluate(async (key) => {
-        return (
-          await (globalThis as WorkerGlobals).chrome.storage.session.get(key)
-        )[key];
-      }, key),
-      undefined,
-    );
-    await continueButton.click();
-    await providerReview
-      .getByRole('heading', { name: 'Review DNS changes' })
-      .waitFor();
-    assert.equal(consentVisits, 1);
+    await checkDomainConnectApproval(context, worker, consentUrl);
 
     console.log(
-      `PASS: First-use consent and site access, both entry points for ${capabilities.providers.join(', ')}, website redirects, record capture, verification, automation disclosure, and standard Domain Connect handoff.`,
+      `PASS: First-use consent and site access, both entry points for ${capabilities.providers.join(', ')}, website redirects, record capture, verification, automation disclosure, and standard Domain Connect approval, rejection, and callback.`,
     );
   } finally {
     await context.close();

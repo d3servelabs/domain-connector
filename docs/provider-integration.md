@@ -20,12 +20,12 @@ This example shows the URL structure for a fictional unsigned template. The `/co
 </a>
 ```
 
-The extension displays the destination and zone before opening the original link. It preserves query parameter order and escaping for signed URLs. The service verifies the DNS records after provider approval. See [getting started with Domain Connect](https://www.domainconnect.org/getting-started) and [verification](https://datatracker.ietf.org/doc/html/draft-ietf-dconn-domainconnect#section-8.4).
+The extension displays the destination, zone, and selected subdomain when the link specifies one. Links with a callback stay in the service tab to preserve its session state. Links without a callback open in a separate tab so the provider can close it on completion. Both paths preserve query parameter order and escaping for signed URLs. The provider handles the same approval screen it shows for a direct visit, and the service verifies the DNS records after approval. See [getting started with Domain Connect](https://www.domainconnect.org/getting-started) and [verification](https://datatracker.ietf.org/doc/html/draft-ietf-dconn-domainconnect#section-8.4).
 
 ## Test against your provider
 
 1. [Load an unpacked build](../README.md#develop) and use a test zone you control with an onboarded template.
-2. Open the service page with a completed apply link. Right-click it and choose **Review Domain Connect link**. Confirm that the extension displays the expected destination and zone.
+2. Open the service page with a completed apply link. Right-click it and choose **Review Domain Connect link**. Confirm that the extension displays the expected destination, zone, and any selected subdomain.
 3. Continue to the provider. Check that the signed request passes, if required, and that your provider displays the intended records before approval. Reject a request and confirm that the zone stays as it was. Repeat with approval, verify the resulting DNS, and check the callback if configured or the provider’s completion page otherwise.
 
 This path needs a synchronous apply link presented as an anchor. If a service uses redirect-only buttons, expose the same apply URL as a link. If the provider supports only asynchronous OAuth on the zone, the service should use that provider’s OAuth flow directly. If the provider lacks the requested template, the service can onboard it or offer manual DNS setup. Namefi also offers guided setup for the apps listed in the [README](../README.md).
