@@ -270,7 +270,7 @@ export async function inspectNetlifyDashboard({
   const candidates = rows.filter(
     ({ hostname, check }) =>
       check &&
-      // With no Namefi address selected, prefer the apex's DNS instructions
+      // With no address selected in the DNS dashboard, prefer the apex's DNS instructions
       // when the two paired addresses are the pending rows.
       !(
         !zoneName &&
@@ -280,10 +280,10 @@ export async function inspectNetlifyDashboard({
   );
   // Chrome runs these probes in the same isolated world for this document.
   const world = globalThis as typeof globalThis & {
-    namefiNetlifyDnsDialogs?: WeakMap<Element, Element>;
+    domainConnectorNetlifyDnsDialogs?: WeakMap<Element, Element>;
   };
-  world.namefiNetlifyDnsDialogs ??= new WeakMap();
-  const bindings = world.namefiNetlifyDnsDialogs;
+  world.domainConnectorNetlifyDnsDialogs ??= new WeakMap();
+  const bindings = world.domainConnectorNetlifyDnsDialogs;
   let captured: HostedSiteDashboard['domains'][number] | undefined;
   if (active && isDnsDialog(active)) {
     const bound = candidates.flatMap(

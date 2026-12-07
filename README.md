@@ -48,6 +48,8 @@ Set `DOMAIN_CONNECTOR_PROFILE` to the path to a JSON file outside the checkout. 
 
 Use an HTTPS origin for deployed frontends. For a stable unpacked Chrome extension ID, include `publicKey` as a Base64-encoded DER SubjectPublicKeyInfo public key.
 
+To supply branding, set `icons` to an object mapping `"16"`, `"32"`, `"48"`, and `"128"` to Base64-encoded PNGs at those pixel sizes. Chrome uses its default extension icon when `icons` is omitted. Supplied artwork ships in the extension and is public.
+
 The DNS dashboard serves the guided start and review pages under `/domains/connect` by default. Set `reviewBasePath` and `homePath` to use different routes. Set `apps` to enable only the apps your DNS dashboard supports. Omitting `apps` enables all supported apps. See the [guided bridge route contract](docs/guided-bridge.md#configure-the-dns-dashboard).
 
 ```sh

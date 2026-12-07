@@ -659,7 +659,7 @@ async function handleAccess(
         ok: true,
         context: {
           provider: intent.provider,
-          source: launch ? 'namefi' : 'toolbar',
+          source: launch ? 'guided' : 'toolbar',
           needsConsent: !(await hasDashboardConsent()),
           originPattern,
         },

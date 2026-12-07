@@ -70,17 +70,17 @@ export async function runResendDashboard(
   function unavailableRecords(): ResendBrowserState {
     if (!selectedHostname) return { kind: 'unavailable' };
     // The domain heading can render before its records. Give the exact saved
-    // domain a short window to load before handing off to Namefi's recovery UI.
+    // domain a short window to load before handing off to the DNS dashboard's recovery UI.
     const state = globalThis as typeof globalThis & {
-      namefiResendRecordsWait?: { key: string; since: number };
+      domainConnectorResendRecordsWait?: { key: string; since: number };
     };
     const key = `${location.pathname}:${hostname}`;
     const now = Date.now();
-    if (state.namefiResendRecordsWait?.key !== key)
-      state.namefiResendRecordsWait = { key, since: now };
+    if (state.domainConnectorResendRecordsWait?.key !== key)
+      state.domainConnectorResendRecordsWait = { key, since: now };
     if (
       document.readyState !== 'complete' ||
-      now - state.namefiResendRecordsWait.since < 1500
+      now - state.domainConnectorResendRecordsWait.since < 1500
     )
       return { kind: 'pending' };
     return { kind: 'unavailable', hostname };
@@ -169,7 +169,7 @@ export async function runResendDashboard(
       const value = cellValue(row.cells[valueIndex]);
       if (type === 'CNAME' && /\.resend-dns\.com\.?$/i.test(value)) continue;
       // A claim or instructions for a capability other than sending must not
-      // look like a complete sending setup. Validate the full record set in Namefi.
+      // look like a complete sending setup. Validate the full record set in the DNS dashboard.
       dkimFound ||= type === 'TXT' && /^resend\._domainkey(?:\.|$)/.test(name);
       requestedRecords.push({
         type,
@@ -320,10 +320,10 @@ export async function prepareResendDashboard({
     const [field] = fields;
     if (!field || fields.length !== 1 || field.value !== '') return;
     const state = globalThis as typeof globalThis & {
-      namefiResendPrefilled?: WeakSet<HTMLInputElement>;
+      domainConnectorResendPrefilled?: WeakSet<HTMLInputElement>;
     };
-    state.namefiResendPrefilled ??= new WeakSet();
-    const prefilled = state.namefiResendPrefilled;
+    state.domainConnectorResendPrefilled ??= new WeakSet();
+    const prefilled = state.domainConnectorResendPrefilled;
     const set = Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,
       'value',

@@ -232,12 +232,13 @@ export async function prepareRenderDashboard({
   ).filter(visible);
   const dialog = dialogs.length === 1 ? dialogs[0] : undefined;
   const state = globalThis as typeof globalThis & {
-    namefiRenderDialogOpenedFor?: string;
-    namefiRenderPrefilled?: WeakSet<HTMLInputElement>;
+    domainConnectorRenderDialogOpenedFor?: string;
+    domainConnectorRenderPrefilled?: WeakSet<HTMLInputElement>;
   };
   if (dialogs.length === 0) {
     const selection = `${path}:${hostname}`;
-    if (state.namefiRenderDialogOpenedFor === selection) return 'prefilled';
+    if (state.domainConnectorRenderDialogOpenedFor === selection)
+      return 'prefilled';
     const openers = Array.from(
       section.querySelectorAll<HTMLButtonElement>('button'),
     ).filter((button) => {
@@ -252,7 +253,7 @@ export async function prepareRenderDashboard({
       );
     });
     if (openers.length !== 1) return 'waiting';
-    state.namefiRenderDialogOpenedFor = selection;
+    state.domainConnectorRenderDialogOpenedFor = selection;
     openers[0]?.click();
     return 'waiting';
   }
@@ -282,13 +283,14 @@ export async function prepareRenderDashboard({
   const [field] = selectors;
   if (!field || selectors.length !== 1) return 'waiting';
   if (field.value !== '') return 'prefilled';
-  state.namefiRenderPrefilled ??= new WeakSet();
+  state.domainConnectorRenderPrefilled ??= new WeakSet();
   const set = Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,
     'value',
   )?.set;
-  if (!set || state.namefiRenderPrefilled.has(field)) return 'prefilled';
-  state.namefiRenderPrefilled.add(field);
+  if (!set || state.domainConnectorRenderPrefilled.has(field))
+    return 'prefilled';
+  state.domainConnectorRenderPrefilled.add(field);
   set.call(field, hostname);
   field.dispatchEvent(new Event('input', { bubbles: true }));
   return 'prefilled';

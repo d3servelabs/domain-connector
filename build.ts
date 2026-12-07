@@ -1,129 +1,12 @@
-import { createPublicKey } from 'node:crypto';
-import {
-  cp,
-  lstat,
-  mkdir,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { cp, lstat, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
   browserConnectionProviders,
   browserConnectionProvidersList,
-  isBrowserConnectionProvider,
 } from './src/bridge/browser-connection-providers';
-import {
-  defaultBrowserConnectionBasePath,
-  defaultBrowserConnectionHomePath,
-  isBrowserConnectionPath,
-} from './src/bridge/browser-extension-bridge';
+import { iconPaths, isLoopback, loadProfile } from './scripts/build-profile';
 import { version as packageVersion } from './package.json';
-
-const isLoopback = (url: URL) =>
-  url.hostname === 'localhost' || url.hostname.endsWith('.localhost');
-
-async function loadProfile(path: string | undefined) {
-  if (path === undefined) return;
-  const raw: unknown = await readFile(path, 'utf8')
-    .then((contents) => JSON.parse(contents))
-    .catch(() => {
-      throw new Error(
-        'DOMAIN_CONNECTOR_PROFILE must point to a readable JSON file.',
-      );
-    });
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error('The build profile must be a JSON object.');
-  }
-  const fields = raw as Record<string, unknown>;
-  const required = [
-    'origin',
-    'name',
-    'shortName',
-    'description',
-    'actionTitle',
-  ];
-  if (
-    Object.keys(fields).some(
-      (field) =>
-        !required.includes(field) &&
-        !['publicKey', 'reviewBasePath', 'homePath', 'apps'].includes(field),
-    )
-  ) {
-    throw new Error('The build profile contains an unsupported field.');
-  }
-  function readString(field: string) {
-    const value = fields[field];
-    if (typeof value !== 'string' || value.trim().length === 0) {
-      throw new Error(
-        `The build profile field "${field}" must be a nonempty string.`,
-      );
-    }
-    return value;
-  }
-
-  const originValue = readString('origin');
-  const origin = URL.canParse(originValue) ? new URL(originValue) : undefined;
-  if (
-    !origin ||
-    origin.href !== `${origin.origin}/` ||
-    (origin.protocol !== 'https:' &&
-      (origin.protocol !== 'http:' || !isLoopback(origin)))
-  ) {
-    throw new Error(
-      'The build profile origin must be an HTTPS or localhost HTTP origin.',
-    );
-  }
-
-  const reviewBasePath =
-    'reviewBasePath' in fields
-      ? fields.reviewBasePath
-      : defaultBrowserConnectionBasePath;
-  const homePath =
-    'homePath' in fields ? fields.homePath : defaultBrowserConnectionHomePath;
-  if (!isBrowserConnectionPath(reviewBasePath) || reviewBasePath === '/')
-    throw new Error(
-      'The reviewBasePath must be a non-root absolute path without a trailing slash.',
-    );
-  if (!isBrowserConnectionPath(homePath))
-    throw new Error(
-      'The homePath must be an absolute path without a trailing slash, or "/".',
-    );
-  const apps = 'apps' in fields ? fields.apps : browserConnectionProvidersList;
-  if (
-    !Array.isArray(apps) ||
-    apps.length === 0 ||
-    !apps.every(isBrowserConnectionProvider) ||
-    new Set(apps).size !== apps.length
-  )
-    throw new Error('The apps field must contain unique supported app IDs.');
-
-  const publicKey = 'publicKey' in fields ? readString('publicKey') : undefined;
-  if (publicKey) {
-    try {
-      const key = Buffer.from(publicKey, 'base64');
-      if (key.toString('base64') !== publicKey)
-        throw new Error('Invalid base64.');
-      createPublicKey({ key, format: 'der', type: 'spki' });
-    } catch {
-      throw new Error(
-        'The build profile publicKey must be a Base64-encoded DER public key.',
-      );
-    }
-  }
-  return {
-    origin,
-    name: readString('name'),
-    shortName: readString('shortName'),
-    description: readString('description'),
-    actionTitle: readString('actionTitle'),
-    publicKey,
-    reviewBasePath,
-    homePath,
-    apps,
-  };
-}
+import manifestDefaults from './manifest.defaults.json';
 
 const profile = await loadProfile(process.env.DOMAIN_CONNECTOR_PROFILE);
 const version = process.env.DOMAIN_CONNECTOR_VERSION || packageVersion;
@@ -178,40 +61,60 @@ const [projectPath, outputPath] = await Promise.all([
   realpath(extensionProject),
   realpath(outdir),
 ]);
+const projectRelativeOutput = relative(projectPath, outputPath);
+const outputOutsideProject =
+  projectRelativeOutput === '..' ||
+  projectRelativeOutput.startsWith(`..${sep}`) ||
+  isAbsolute(projectRelativeOutput);
+const [outputDirectory] = projectRelativeOutput.split(sep);
 if (
+  !outputOutsideProject &&
   [
-    projectPath,
-    resolve(projectPath, 'src'),
-    resolve(projectPath, 'icons'),
-  ].includes(outputPath)
+    '',
+    '.git',
+    '.github',
+    'docs',
+    'icons',
+    'node_modules',
+    'scripts',
+    'src',
+  ].includes(outputDirectory)
 ) {
   throw new Error(
     'Use a build output directory separate from the extension source.',
   );
 }
 const iconOutput = resolve(outputPath, 'icons');
-const iconDirectory = await lstat(iconOutput).catch(
-  (error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error;
-  },
-);
-if (iconDirectory?.isSymbolicLink()) {
-  throw new Error(
-    'The build output icons directory must be a regular directory.',
+for (const path of [
+  'connect.html',
+  'connect.js',
+  'manifest.json',
+  'worker.js',
+  'domain-connect-menu.js',
+  'icons',
+  ...Object.values(iconPaths),
+]) {
+  const entry = await lstat(resolve(outputPath, path)).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    },
   );
+  if (entry && !(path === 'icons' ? entry.isDirectory() : entry.isFile()))
+    throw new Error(`The build output has an unexpected entry at "${path}".`);
 }
 const result = await Bun.build({
   entrypoints: [
     resolve(extensionProject, `src/${worker}.ts`),
     resolve(extensionProject, 'src/connect.ts'),
   ],
-  outdir,
+  outdir: outputPath,
   target: 'browser',
   format: 'esm',
   env: 'disable',
   minify: profile ? false : { syntax: true },
   define: {
     GUIDED_SETUP: String(Boolean(profile)),
+    GUIDED_SETUP_ICONS: String(Boolean(profile?.icons)),
     ...(profile && {
       DNS_PROVIDER_ORIGIN: JSON.stringify(profile.origin.origin),
       GUIDED_REVIEW_BASE_PATH: JSON.stringify(profile.reviewBasePath),
@@ -231,55 +134,47 @@ const result = await Bun.build({
 });
 if (!result.success) throw new AggregateError(result.logs, 'Build failed.');
 
-const icons = {
-  16: 'icons/namefi-16.png',
-  32: 'icons/namefi-32.png',
-  48: 'icons/namefi-48.png',
-  128: 'icons/namefi-128.png',
-};
+if (profile?.icons) await mkdir(iconOutput, { recursive: true });
 await Promise.all([
   cp(
     resolve(extensionProject, 'src/connect.html'),
-    resolve(outdir, 'connect.html'),
+    resolve(outputPath, 'connect.html'),
   ),
-  rm(resolve(outdir, profile ? 'domain-connect-menu.js' : 'worker.js'), {
+  rm(resolve(outputPath, profile ? 'domain-connect-menu.js' : 'worker.js'), {
     force: true,
   }),
-  ...(profile
-    ? [
-        cp(resolve(extensionProject, 'icons'), resolve(outdir, 'icons'), {
-          recursive: true,
-        }),
-      ]
-    : Object.values(icons).map((icon) =>
-        rm(resolve(outdir, icon), { force: true }),
+  ...(profile?.icons
+    ? [...profile.icons].map(([path, bytes]) =>
+        writeFile(resolve(outputPath, path), bytes),
+      )
+    : Object.values(iconPaths).map((path) =>
+        rm(resolve(outputPath, path), { force: true }),
       )),
 ]);
 
 // Manifest match patterns omit ports. The worker checks the exact origin.
 const manifest = {
-  manifest_version: 3,
-  name: profile?.name ?? 'Domain Connector',
-  short_name: profile?.shortName ?? 'Domain Link',
+  ...manifestDefaults,
   version,
-  minimum_chrome_version: '120',
-  description:
-    profile?.description ??
-    'Review Domain Connect links before opening your DNS provider.',
   permissions: profile
     ? ['activeTab', 'scripting', 'storage', 'contextMenus']
     : ['storage', 'contextMenus'],
   background: { service_worker: `${worker}.js`, type: 'module' },
   ...(profile && {
+    name: profile.name,
+    short_name: profile.shortName,
+    description: profile.description,
     ...(profile.publicKey && { key: profile.publicKey }),
     homepage_url: profile.origin.origin,
     optional_host_permissions: providers
       .filter(({ id }) => profile.apps.includes(id))
       .map(({ url }) => `${url.protocol}//${url.hostname}/*`),
-    icons,
+    ...(profile.icons && { icons: iconPaths }),
     action: {
       default_title: profile.actionTitle,
-      default_icon: { 16: icons[16], 32: icons[32] },
+      ...(profile.icons && {
+        default_icon: { 16: iconPaths[16], 32: iconPaths[32] },
+      }),
     },
     externally_connectable: {
       matches: [`${profile.origin.protocol}//${profile.origin.hostname}/*`],
@@ -294,7 +189,7 @@ const manifest = {
   }),
 };
 await writeFile(
-  resolve(outdir, 'manifest.json'),
+  resolve(outputPath, 'manifest.json'),
   `${JSON.stringify(manifest, null, 2)}\n`,
 );
 console.log(outdir);

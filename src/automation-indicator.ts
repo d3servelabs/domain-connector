@@ -25,7 +25,7 @@ export function setAutomationIndicator(
     const status = document.createElement('span');
     status.setAttribute('role', 'status');
     status.style.cssText =
-      'display: block; padding: 8px 12px; border: 1px solid #fff; border-radius: 8px; background: #18251f; color: #fff; font: 600 14px/1.5 system-ui, sans-serif;';
+      'display: block; padding: 8px 12px; border: 1px solid #fff; border-radius: 8px; background: #262626; color: #fff; font: 600 14px/1.5 system-ui, sans-serif;';
     shadow.append(status);
     document.body.append(host);
     status.textContent = label;

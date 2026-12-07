@@ -76,13 +76,38 @@ jobs:
           trap 'rm -f -- "$profile"' EXIT
           printf '%s' "$STORE_BUILD_PROFILE" > "$profile"
           unset STORE_BUILD_PROFILE ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
-          origin=$(jq -er 'select(has("publicKey") | not) | .origin' "$profile")
+          endpoints=$(bun -e '
+            const profile = await Bun.file(process.argv[1]).json();
+            if (Object.hasOwn(profile, "publicKey"))
+              throw new Error("Store builds use the listing identity. Remove publicKey from the Store profile.");
+            const { origin, protocol, hostname } = new URL(profile.origin);
+            if (protocol !== "https:" || hostname === "localhost" || hostname.endsWith(".localhost"))
+              throw new Error("Store builds require a deployed HTTPS origin.");
+            console.log(origin + "\t" + protocol + "//" + hostname + "/*");
+          ' "$profile")
+          IFS=$'\t' read -r origin match <<<"$endpoints"
           archive="$RUNNER_TEMP/domain-connector.zip"
           DOMAIN_CONNECTOR_PROFILE="$profile" bun run package "$archive"
           DOMAIN_CONNECTOR_PROFILE="$profile" bun run package "$RUNNER_TEMP/recheck.zip"
           cmp "$archive" "$RUNNER_TEMP/recheck.zip"
-          version=$(unzip -p "$archive" manifest.json | jq -er --arg match "$origin/*" '
-            select(.manifest_version == 3 and .externally_connectable.matches == [$match] and (has("key") | not)) | .version
+          version=$(unzip -p "$archive" manifest.json | jq -er --arg origin "$origin" --arg match "$match" --slurpfile profiles "$profile" '
+            $profiles[0] as $profile |
+            select(
+              .manifest_version == 3 and
+              .externally_connectable.matches == [$match] and
+              .homepage_url == $origin and
+              .name == $profile.name and
+              .short_name == $profile.shortName and
+              .description == $profile.description and
+              .action.default_title == $profile.actionTitle and
+              (has("key") | not) and
+              (if $profile | has("icons") then
+                .icons == {"16":"icons/16.png","32":"icons/32.png","48":"icons/48.png","128":"icons/128.png"} and
+                .action.default_icon == {"16":"icons/16.png","32":"icons/32.png"}
+              else
+                (has("icons") | not) and (.action | has("default_icon") | not)
+              end)
+            ) | .version
           ')
           {
             printf '### Chrome Web Store package\n\n'

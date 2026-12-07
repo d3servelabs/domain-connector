@@ -6,6 +6,8 @@ The guided bridge connects a DNS dashboard to a supported app dashboard in Chrom
 
 [Build the extension with a profile](../README.md#build-with-guided-setup). Set `origin` to the trusted, exact origin of the DNS dashboard, including the port if present. Send bridge messages from top-level pages on that origin. The extension uses the profile’s `shortName` in guided setup and the app dashboard indicator.
 
+The optional `icons` profile field supplies distributable PNG artwork for the Chrome extension and the guided consent screen. [Build profile](../README.md#build-with-guided-setup)
+
 | Profile or route | Default | What the DNS dashboard serves |
 | --- | --- | --- |
 | `homePath` | `/domains` | Landing page opened by the toolbar action outside a supported app origin. |

@@ -36,7 +36,7 @@ export async function attachNetlifyDomain({
     return 'blocked';
 
   const world = globalThis as typeof globalThis & {
-    namefiNetlifyInitialDomain?: {
+    domainConnectorNetlifyInitialDomain?: {
       path: string;
       hostname: string;
       verificationRequested?: true;
@@ -158,7 +158,7 @@ export async function attachNetlifyDomain({
   if (page === setup) {
     // Netlify also serves this page on direct navigation for configured projects.
     // Entering it through the empty production-domain list is the safety check.
-    const entry = world.namefiNetlifyInitialDomain;
+    const entry = world.domainConnectorNetlifyInitialDomain;
     if (
       entry?.path !== settings ||
       entry.hostname !== hostname ||
@@ -184,7 +184,7 @@ export async function attachNetlifyDomain({
     if (matching(form, 'button[type="submit"]', 'Add subdomain').length) {
       // Netlify uses this form to update the primary domain. Leave that choice
       // to the user even if the primary domain list was empty when we opened it.
-      delete world.namefiNetlifyInitialDomain;
+      delete world.domainConnectorNetlifyInitialDomain;
       return 'blocked';
     }
     const [addDomain, extraAddDomain] = matching<HTMLButtonElement>(
@@ -208,7 +208,7 @@ export async function attachNetlifyDomain({
       )
         return 'blocked';
       if (!enabled(addDomain)) return 'waiting';
-      delete world.namefiNetlifyInitialDomain;
+      delete world.domainConnectorNetlifyInitialDomain;
       addDomain.click();
       return 'submitted';
     }
@@ -324,7 +324,7 @@ export async function attachNetlifyDomain({
   );
   if (extraOwned) return 'blocked';
   if (owned && enabled(owned)) {
-    world.namefiNetlifyInitialDomain = { path: settings, hostname };
+    world.domainConnectorNetlifyInitialDomain = { path: settings, hostname };
     owned.click();
     return 'waiting';
   }

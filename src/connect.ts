@@ -8,6 +8,7 @@ import {
 } from './domain-connect';
 
 declare const GUIDED_SETUP: boolean;
+declare const GUIDED_SETUP_ICONS: boolean;
 declare const GUIDED_EXTENSION_NAME: string;
 declare const PROVIDER_NAMES: Record<BrowserConnectionProvider, string>;
 
@@ -20,16 +21,19 @@ if (!heading || !description || !error || !(allow instanceof HTMLButtonElement))
 
 const controls = { heading, description, error, allow };
 const reviewId = location.hash.slice(1);
-if (GUIDED_SETUP) {
-  const logo = new Image(32, 32);
-  logo.src = 'icons/namefi-48.png';
-  logo.alt = '';
-  heading.before(logo);
+if (GUIDED_SETUP && !reviewId) {
+  if (GUIDED_SETUP_ICONS) {
+    const logo = new Image(32, 32);
+    logo.src = 'icons/48.png';
+    logo.alt = '';
+    heading.before(logo);
+  }
   document.title = `Connect with ${GUIDED_EXTENSION_NAME}`;
   heading.textContent = document.title;
+  await showDashboardConsent(controls);
+} else {
+  await showDomainConnectReview(controls, reviewId);
 }
-if (GUIDED_SETUP && !reviewId) await showDashboardConsent(controls);
-else await showDomainConnectReview(controls, reviewId);
 
 type Controls = typeof controls;
 
@@ -52,9 +56,9 @@ async function showDomainConnectReview(
   const link = parseDomainConnectLink(entry.link);
   if (!link) return;
   const selection = link.address
-    ? `${link.address} in ${link.domain}`
-    : link.domain;
-  description.textContent = `Continue to ${link.origin} to review DNS changes for ${selection}.`;
+    ? `for ${link.address} in ${link.domain}`
+    : `in the ${link.domain} zone`;
+  description.textContent = `Continue to ${link.origin} to review DNS changes ${selection}.`;
   allow.textContent = 'Continue to DNS provider';
   allow.hidden = false;
   allow.disabled = false;

@@ -44,14 +44,14 @@ const scratch = await mkdtemp(resolve(tmpdir(), 'domain-connector-chrome-'));
 const zoneName = 'lab.example';
 const hostname = `try.${zoneName}`;
 const target = 'fixture-do-not-use.vercel-dns-99999.net.';
-const route = '/studio/landing/settings/domains';
-const websiteProject = '/studio/website';
+const route = '/fixture-team/fixture-landing/settings/domains';
+const websiteProject = '/fixture-team/website';
 const websiteRoute = `${websiteProject}/settings/domains`;
-const legacyWebsiteRoute = '/studio/legacy/settings/domains';
-const apexWebsiteRoute = '/studio/apex/settings/domains';
+const legacyWebsiteRoute = '/fixture-team/legacy/settings/domains';
+const apexWebsiteRoute = '/fixture-team/apex/settings/domains';
 const www = `www.${zoneName}`;
 const apexAddress = '192.0.2.21';
-// Netlify's apex instructions use this fixed address, which the adapter checks.
+// Netlify documents this fallback for standard-network apex setup.
 const netlifyApexAddress = '75.2.60.5';
 const websiteAttachments = new Map<
   string,
@@ -339,9 +339,9 @@ function renderFixture(path?: string) {
 
 const server = createServer((request, response) => {
   response.setHeader('Content-Type', 'text/html; charset=utf-8');
-  if (request.headers.host?.startsWith('namefi.localhost:')) {
+  if (request.headers.host?.startsWith('dns-dashboard.localhost:')) {
     response.end(
-      '<!doctype html><title>Review in Namefi</title><main>Connection review</main>',
+      '<!doctype html><title>Review in the DNS dashboard</title><main>Connection review</main>',
     );
     return;
   }
@@ -711,7 +711,7 @@ async function waitForAutomaticReview(
   );
 }
 
-async function openNamefiLaunch(
+async function openGuidedLaunch(
   context: BrowserContext,
   opener: Page,
   extension: string,
@@ -857,7 +857,7 @@ async function checkDomainConnectApproval(
     await continueButton.waitFor();
     assert.equal(
       await providerReview.getByRole('status').innerText(),
-      `Continue to ${origin} to review DNS changes for ${host ? `${address} in example.com` : address}.`,
+      `Continue to ${origin} to review DNS changes ${host ? `for ${address} in example.com` : `in the ${address} zone`}.`,
     );
     assert.equal(consentVisits, 0);
     assert.equal(
@@ -968,6 +968,7 @@ async function checkNeutralBuild() {
     'key',
     'homepage_url',
     'action',
+    'icons',
   ]) {
     assert(!Object.hasOwn(manifest, field), field);
   }
@@ -1048,7 +1049,7 @@ async function checkCustomBridge(port: number, resend: string) {
       hostnameProviders: ['resend'],
       apexProviders: [],
     });
-    const { partner, launchId } = await openNamefiLaunch(
+    const { partner, launchId } = await openGuidedLaunch(
       context,
       review,
       extension,
@@ -1081,7 +1082,7 @@ try {
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const address = server.address();
   assert(address && typeof address !== 'string');
-  const namefi = `http://namefi.localhost:${address.port}`;
+  const dnsDashboard = `http://dns-dashboard.localhost:${address.port}`;
   const provider = `http://vercel.localhost:${address.port}`;
   const resend = `http://resend.localhost:${address.port}`;
   const render = `http://render.localhost:${address.port}`;
@@ -1090,7 +1091,7 @@ try {
   const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const publicKeyBytes = publicKey.export({ type: 'spki', format: 'der' });
   const profile = {
-    origin: namefi,
+    origin: dnsDashboard,
     name: 'Domain Connector Browser Fixture',
     shortName: 'Fixture',
     description: 'Exercise guided setup against local fixtures.',
@@ -1118,10 +1119,12 @@ try {
   assert.equal(manifest.short_name, profile.shortName);
   assert.equal(manifest.description, profile.description);
   assert.equal(manifest.action.default_title, profile.actionTitle);
-  assert.equal(manifest.homepage_url, namefi);
+  assert(!Object.hasOwn(manifest, 'icons'));
+  assert(!Object.hasOwn(manifest.action, 'default_icon'));
+  assert.equal(manifest.homepage_url, dnsDashboard);
   assert.equal(manifest.key, profile.publicKey);
   assert.deepEqual(manifest.externally_connectable.matches, [
-    'http://namefi.localhost/*',
+    'http://dns-dashboard.localhost/*',
   ]);
   // Chrome maps the first 128 bits of the public key's SHA-256 to a–p.
   const fixtureId = createHash('sha256')
@@ -1163,6 +1166,7 @@ try {
     await review.waitForURL(consentUrl);
     const consent = review.getByRole('button');
     await consent.waitFor();
+    assert.equal(await review.locator('main img').count(), 0);
     const beforeConsent = await worker.evaluate(async (key) => {
       const { storage } = (globalThis as WorkerGlobals).chrome;
       return {
@@ -1171,10 +1175,10 @@ try {
       };
     }, consentKey);
     assert.equal(beforeConsent.consent, undefined);
-    assert(!JSON.stringify(beforeConsent.session).includes('landing'));
+    assert(!JSON.stringify(beforeConsent.session).includes('fixture-landing'));
     assert.equal(writes, 0);
     await consent.click();
-    await review.waitForURL(`${namefi}/domains/connect/vercel#*`);
+    await review.waitForURL(`${dnsDashboard}/domains/connect/vercel#*`);
     const consented = await worker.evaluate(
       async ({ key, origin }) => {
         const { permissions, storage } = (globalThis as WorkerGlobals).chrome;
@@ -1194,7 +1198,7 @@ try {
     const initial = await send(review, { action: 'context' });
     assert.deepEqual(initial, {
       ok: true,
-      project: { team: 'studio', project: 'landing' },
+      project: { team: 'fixture-team', project: 'fixture-landing' },
       selection: null,
       websiteAddresses: true,
     });
@@ -1257,7 +1261,7 @@ try {
     const recoveredPage = await openReview(
       context,
       source,
-      `${namefi}/domains/connect/vercel`,
+      `${dnsDashboard}/domains/connect/vercel`,
     );
     const fresh = await send(recoveredPage, { action: 'context' });
     assert(fresh.ok && fresh.selection === null);
@@ -1268,7 +1272,7 @@ try {
     });
     assert(recovered.ok && recovered.dashboard?.kind === 'valid');
     assert.deepEqual(recovered.selection, { hostname, zoneName });
-    await source.goto(provider + '/studio/other/settings/domains');
+    await source.goto(provider + '/fixture-team/other/settings/domains');
     const otherProject = await send(recoveredPage, { action: 'inspect' });
     assert(otherProject.ok && otherProject.dashboard?.kind === 'unsupported');
     assert.equal(writes, 1);
@@ -1276,7 +1280,7 @@ try {
     const resendReview = await openReview(
       context,
       source,
-      `${namefi}/domains/connect/resend`,
+      `${dnsDashboard}/domains/connect/resend`,
     );
     const resendRecords = await send<ResendBridgeReply>(resendReview, {
       action: 'inspect',
@@ -1343,15 +1347,15 @@ try {
       await send<ResendBridgeReply>(resendReview, { action: 'inspect' }),
       { ok: false, reason: 'interrupted' },
     );
-    const launchUrl = `${namefi}/domains/connect/start`;
+    const launchUrl = `${dnsDashboard}/domains/connect/start`;
     const websiteReview = await context.newPage();
-    await websiteReview.goto(`${namefi}/domains/${zoneName}`);
+    await websiteReview.goto(`${dnsDashboard}/domains/${zoneName}`);
     await websiteReview.evaluate(
       (href) => history.pushState(null, '', href),
       launchUrl,
     );
     const websiteAddress = { zoneName, hostname: www, redirectFrom: zoneName };
-    const { partner: website, launchId } = await openNamefiLaunch(
+    const { partner: website, launchId } = await openGuidedLaunch(
       context,
       websiteReview,
       extension,
@@ -1383,7 +1387,7 @@ try {
     await website.getByRole('link', { name: 'Website' }).click();
     await website.waitForURL(`${provider}${websiteRoute}`);
     await waitForAutomaticReview(websiteReview, extension, launchId);
-    await websiteReview.waitForURL(`${namefi}/domains/connect/vercel#*`);
+    await websiteReview.waitForURL(`${dnsDashboard}/domains/connect/vercel#*`);
     const guided = await send(websiteReview, { action: 'context' });
     assert(guided.ok && guided.website);
     assert.equal(guided.zoneName, zoneName);
@@ -1458,7 +1462,7 @@ try {
     const legacyReview = await openReview(
       context,
       website,
-      `${namefi}/domains/connect/vercel`,
+      `${dnsDashboard}/domains/connect/vercel`,
     );
     await send(legacyReview, {
       action: 'attach',
@@ -1481,7 +1485,7 @@ try {
     const apexReview = await openReview(
       context,
       website,
-      `${namefi}/domains/connect/vercel`,
+      `${dnsDashboard}/domains/connect/vercel`,
     );
     await send(apexReview, { action: 'attach', zoneName, hostname: zoneName });
     await website.locator('article').first().waitFor();
@@ -1499,7 +1503,7 @@ try {
 
     const sendingReview = await context.newPage();
     await sendingReview.goto(launchUrl);
-    const { partner: sending, launchId: sendingId } = await openNamefiLaunch(
+    const { partner: sending, launchId: sendingId } = await openGuidedLaunch(
       context,
       sendingReview,
       extension,
@@ -1507,7 +1511,7 @@ try {
       `${resend}/domains`,
     );
     await waitForAutomaticReview(sendingReview, extension, sendingId);
-    await sendingReview.waitForURL(`${namefi}/domains/connect/resend#*`);
+    await sendingReview.waitForURL(`${dnsDashboard}/domains/connect/resend#*`);
     const openingRecords = await send<ResendBridgeReply>(sendingReview, {
       action: 'inspect',
     });
@@ -1551,7 +1555,7 @@ try {
     assert(capabilities.hostnameProviders?.includes('render'));
     assert(capabilities.apexProviders?.includes('netlify'));
     const { partner: renderService, launchId: renderLaunchId } =
-      await openNamefiLaunch(
+      await openGuidedLaunch(
         context,
         renderReview,
         extension,
@@ -1580,7 +1584,7 @@ try {
     assert.equal(await renderField.inputValue(), hostname);
     await renderForm.getByRole('button', { name: 'Add Custom Domain' }).click();
     await waitForAutomaticReview(renderReview, extension, renderLaunchId);
-    await renderReview.waitForURL(`${namefi}/domains/connect/render#*`);
+    await renderReview.waitForURL(`${dnsDashboard}/domains/connect/render#*`);
     assert.deepEqual(
       await send<RenderBridgeReply>(renderReview, { action: 'inspect' }),
       {
@@ -1620,7 +1624,7 @@ try {
     const renderToolbarReview = await openReview(
       context,
       renderService,
-      `${namefi}/domains/connect/render`,
+      `${dnsDashboard}/domains/connect/render`,
     );
     assert.deepEqual(
       await send<RenderBridgeReply>(renderToolbarReview, { action: 'inspect' }),
@@ -1644,7 +1648,7 @@ try {
       const origin = hostedOrigin(site, address.port);
       const guidedReview = await context.newPage();
       await guidedReview.goto(launchUrl);
-      const { partner, launchId } = await openNamefiLaunch(
+      const { partner, launchId } = await openGuidedLaunch(
         context,
         guidedReview,
         extension,
@@ -1663,7 +1667,7 @@ try {
         })
         .click();
       await waitForAutomaticReview(guidedReview, extension, launchId);
-      await guidedReview.waitForURL(`${namefi}${reviewPath}#*`);
+      await guidedReview.waitForURL(`${dnsDashboard}${reviewPath}#*`);
 
       const captured = {
         ok: true,
@@ -1691,7 +1695,7 @@ try {
       const toolbarReview = await openReview(
         context,
         partner,
-        namefi + reviewPath,
+        dnsDashboard + reviewPath,
       );
       assert.deepEqual(
         await send<HostedSiteBridgeReply>(toolbarReview, { action: 'inspect' }),
@@ -1715,7 +1719,7 @@ try {
     netlifyApexSetup = true;
     const netlifyReview = await context.newPage();
     await netlifyReview.goto(launchUrl);
-    const netlifyLaunch = await openNamefiLaunch(
+    const netlifyLaunch = await openGuidedLaunch(
       context,
       netlifyReview,
       extension,
@@ -1760,7 +1764,7 @@ try {
     const netlifyToolbarReview = await openReview(
       context,
       netlifyLaunch.partner,
-      namefi + browserConnectionReviewPath('netlify'),
+      dnsDashboard + browserConnectionReviewPath('netlify'),
     );
     assert.deepEqual(
       await send<HostedSiteBridgeReply>(netlifyToolbarReview, {
@@ -1786,7 +1790,7 @@ try {
     githubHostnameSetup = true;
     const githubReview = await context.newPage();
     await githubReview.goto(launchUrl);
-    const githubLaunch = await openNamefiLaunch(
+    const githubLaunch = await openGuidedLaunch(
       context,
       githubReview,
       extension,
@@ -1834,7 +1838,7 @@ try {
     await clearConsent();
     await sendingReview.goto(launchUrl);
     const { partner: cancelledPartner, launchId: cancelledId } =
-      await openNamefiLaunch(
+      await openGuidedLaunch(
         context,
         sendingReview,
         extension,

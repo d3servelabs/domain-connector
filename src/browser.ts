@@ -19,7 +19,7 @@ export type AccessReply =
       ok: true;
       context?: {
         provider: BrowserConnectionProvider;
-        source: 'namefi' | 'toolbar';
+        source: 'guided' | 'toolbar';
         needsConsent: boolean;
         originPattern?: string;
       };
