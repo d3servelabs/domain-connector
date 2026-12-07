@@ -89,6 +89,7 @@ export function hostedSiteAdapter(
 
   return {
     supportsHostnameStart: true,
+    ...(provider === 'netlify' && { supportsApexStart: true }),
     parseStart(value, zoneName) {
       const options = parseStartHostname(value, zoneName);
       return options &&

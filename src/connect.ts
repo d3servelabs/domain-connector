@@ -8,6 +8,7 @@ import {
 } from './domain-connect';
 
 declare const GUIDED_SETUP: boolean;
+declare const GUIDED_EXTENSION_NAME: string;
 declare const PROVIDER_NAMES: Record<BrowserConnectionProvider, string>;
 
 const heading = document.getElementById('heading');
@@ -22,9 +23,9 @@ const reviewId = location.hash.slice(1);
 if (GUIDED_SETUP) {
   const logo = new Image(32, 32);
   logo.src = 'icons/namefi-48.png';
-  logo.alt = 'Namefi';
+  logo.alt = '';
   heading.before(logo);
-  document.title = 'Connect with Namefi';
+  document.title = `Connect with ${GUIDED_EXTENSION_NAME}`;
   heading.textContent = document.title;
 }
 if (GUIDED_SETUP && !reviewId) await showDashboardConsent(controls);
@@ -75,14 +76,15 @@ async function showDashboardConsent({
   description.removeAttribute('data-pending');
   if (!context) {
     description.textContent =
-      'Start the connection again from Namefi or the app’s domain settings.';
+      'Start the connection again from your DNS provider or the app’s domain settings.';
   } else {
     const providerName = PROVIDER_NAMES[context.provider];
     const { needsConsent, originPattern } = context;
-    const destination = context.source === 'toolbar' ? 'Namefi' : providerName;
+    const destination =
+      context.source === 'toolbar' ? GUIDED_EXTENSION_NAME : providerName;
     heading.textContent = `Connect to ${providerName}`;
     const notice =
-      'The extension uses your signed-in app to add the address you choose and read its DNS settings. Namefi shows the DNS changes for you to approve before publishing.';
+      'The extension uses your signed-in app to add the address you choose and read its DNS settings. Your DNS provider shows the DNS changes for you to approve before publishing.';
     description.textContent =
       [
         needsConsent && notice,
@@ -125,8 +127,8 @@ async function showDashboardConsent({
       allow.hidden = true;
       description.textContent =
         context.source === 'toolbar'
-          ? 'Start again from the app’s domain settings using the Namefi toolbar icon.'
-          : 'Start again from Connect an app in Namefi.';
+          ? `Start again from the app’s domain settings using the ${GUIDED_EXTENSION_NAME} toolbar icon.`
+          : 'Start again from your DNS provider.';
     });
   }
 }

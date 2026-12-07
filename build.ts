@@ -12,7 +12,13 @@ import { resolve } from 'node:path';
 import {
   browserConnectionProviders,
   browserConnectionProvidersList,
+  isBrowserConnectionProvider,
 } from './src/bridge/browser-connection-providers';
+import {
+  defaultBrowserConnectionBasePath,
+  defaultBrowserConnectionHomePath,
+  isBrowserConnectionPath,
+} from './src/bridge/browser-extension-bridge';
 import { version as packageVersion } from './package.json';
 
 const isLoopback = (url: URL) =>
@@ -40,7 +46,9 @@ async function loadProfile(path: string | undefined) {
   ];
   if (
     Object.keys(fields).some(
-      (field) => !required.includes(field) && field !== 'publicKey',
+      (field) =>
+        !required.includes(field) &&
+        !['publicKey', 'reviewBasePath', 'homePath', 'apps'].includes(field),
     )
   ) {
     throw new Error('The build profile contains an unsupported field.');
@@ -68,6 +76,29 @@ async function loadProfile(path: string | undefined) {
     );
   }
 
+  const reviewBasePath =
+    'reviewBasePath' in fields
+      ? fields.reviewBasePath
+      : defaultBrowserConnectionBasePath;
+  const homePath =
+    'homePath' in fields ? fields.homePath : defaultBrowserConnectionHomePath;
+  if (!isBrowserConnectionPath(reviewBasePath) || reviewBasePath === '/')
+    throw new Error(
+      'The reviewBasePath must be a non-root absolute path without a trailing slash.',
+    );
+  if (!isBrowserConnectionPath(homePath))
+    throw new Error(
+      'The homePath must be an absolute path without a trailing slash, or "/".',
+    );
+  const apps = 'apps' in fields ? fields.apps : browserConnectionProvidersList;
+  if (
+    !Array.isArray(apps) ||
+    apps.length === 0 ||
+    !apps.every(isBrowserConnectionProvider) ||
+    new Set(apps).size !== apps.length
+  )
+    throw new Error('The apps field must contain unique supported app IDs.');
+
   const publicKey = 'publicKey' in fields ? readString('publicKey') : undefined;
   if (publicKey) {
     try {
@@ -88,6 +119,9 @@ async function loadProfile(path: string | undefined) {
     description: readString('description'),
     actionTitle: readString('actionTitle'),
     publicKey,
+    reviewBasePath,
+    homePath,
+    apps,
   };
 }
 
@@ -115,9 +149,10 @@ if (
 const providers = profile
   ? browserConnectionProvidersList.map((id) => {
       const { origin } = browserConnectionProviders[id];
-      const fixture = isLoopback(profile.origin)
-        ? process.env[`DOMAIN_CONNECTOR_TEST_${id.toUpperCase()}_ORIGIN`]
-        : undefined;
+      const fixture =
+        isLoopback(profile.origin) && profile.apps.includes(id)
+          ? process.env[`DOMAIN_CONNECTOR_TEST_${id.toUpperCase()}_ORIGIN`]
+          : undefined;
       const url = new URL(fixture ?? origin);
       if (
         url.href !== `${url.origin}/` ||
@@ -178,7 +213,11 @@ const result = await Bun.build({
   define: {
     GUIDED_SETUP: String(Boolean(profile)),
     ...(profile && {
-      NAMEFI_ORIGIN: JSON.stringify(profile.origin.origin),
+      DNS_PROVIDER_ORIGIN: JSON.stringify(profile.origin.origin),
+      GUIDED_REVIEW_BASE_PATH: JSON.stringify(profile.reviewBasePath),
+      GUIDED_HOME_PATH: JSON.stringify(profile.homePath),
+      GUIDED_EXTENSION_NAME: JSON.stringify(profile.shortName),
+      GUIDED_APPS: JSON.stringify(profile.apps),
       PROVIDER_ORIGINS: JSON.stringify(
         Object.fromEntries(providers.map(({ id, url }) => [id, url.origin])),
       ),
@@ -234,9 +273,9 @@ const manifest = {
   ...(profile && {
     ...(profile.publicKey && { key: profile.publicKey }),
     homepage_url: profile.origin.origin,
-    optional_host_permissions: providers.map(
-      ({ url }) => `${url.protocol}//${url.hostname}/*`,
-    ),
+    optional_host_permissions: providers
+      .filter(({ id }) => profile.apps.includes(id))
+      .map(({ url }) => `${url.protocol}//${url.hostname}/*`),
     icons,
     action: {
       default_title: profile.actionTitle,

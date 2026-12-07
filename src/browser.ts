@@ -2,6 +2,8 @@ import type { BrowserConnectionCapabilities } from './bridge/browser-extension-b
 import type { BrowserConnectionProvider } from './bridge/browser-connection-providers';
 import { setAutomationIndicator } from './automation-indicator';
 
+declare const GUIDED_EXTENSION_NAME: string;
+
 export type Tab = {
   id?: number;
   openerTabId?: number;
@@ -136,7 +138,11 @@ export async function runDashboardScript<T, Args extends unknown[]>(
     target: { tabId, frameIds: [0] },
     world: 'ISOLATED',
     func: setAutomationIndicator,
-    args: [operationId, origin],
+    args: [
+      operationId,
+      origin,
+      `Automated by the ${GUIDED_EXTENSION_NAME} extension`,
+    ],
   });
   if (!document?.result) return;
 

@@ -1,5 +1,9 @@
 // Chrome serializes injected functions without their module scope.
-export function setAutomationIndicator(operationId: string, origin?: string) {
+export function setAutomationIndicator(
+  operationId: string,
+  origin?: string,
+  label?: string,
+) {
   const realm = globalThis as typeof globalThis & {
     domainConnectorActivity?: {
       host: HTMLElement;
@@ -9,9 +13,10 @@ export function setAutomationIndicator(operationId: string, origin?: string) {
   const busyTimeoutMs = 60_000;
   const lingerMs = 900;
 
-  if (origin && (location.origin !== origin || !document.body)) return false;
+  if (origin && (location.origin !== origin || !document.body || !label))
+    return false;
 
-  if (origin && !realm.domainConnectorActivity) {
+  if (origin && label && !realm.domainConnectorActivity) {
     const host = document.createElement('div');
     host.dataset.testid = 'extension.automation.indicator';
     host.style.cssText =
@@ -23,7 +28,7 @@ export function setAutomationIndicator(operationId: string, origin?: string) {
       'display: block; padding: 8px 12px; border: 1px solid #fff; border-radius: 8px; background: #18251f; color: #fff; font: 600 14px/1.5 system-ui, sans-serif;';
     shadow.append(status);
     document.body.append(host);
-    status.textContent = 'Automated by the Namefi extension';
+    status.textContent = label;
     realm.domainConnectorActivity = { host, timers: new Map() };
   }
 

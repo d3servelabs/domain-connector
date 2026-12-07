@@ -292,8 +292,15 @@ async function review(
 export function vercelAdapter(origin: string): ProviderAdapter {
   return {
     parseStart(value, zoneName) {
-      const website = parseWebsite(value.website);
-      return website?.zoneName === zoneName ? { website } : null;
+      const { website } = value;
+      if (
+        typeof website !== 'object' ||
+        website === null ||
+        ('zoneName' in website && website.zoneName !== zoneName)
+      )
+        return null;
+      const selection = parseWebsite({ ...website, zoneName });
+      return selection ? { website: selection } : null;
     },
     bind(url, common, options, previous): VercelAttempt | undefined {
       const project = getProject(url);

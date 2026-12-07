@@ -20,6 +20,9 @@ import {
   type BrowserConnectionLaunchReply,
   type BrowserConnectionStartCommand,
   type BrowserConnectionStartReply,
+  browserConnectionLauncherPath,
+  browserConnectionReviewPath,
+  parseBrowserConnectionReviewFragment,
   type RenderBridgeCommand,
   type RenderBridgeReply,
   type ResendBridgeCommand,
@@ -340,6 +343,10 @@ const server = createServer((request, response) => {
     response.end(
       '<!doctype html><title>Review in Namefi</title><main>Connection review</main>',
     );
+    return;
+  }
+  if (request.headers.host?.startsWith('dns-fixture.localhost:')) {
+    response.end('<!doctype html><title>Fixture DNS provider</title>');
     return;
   }
   if (request.headers.host?.startsWith('resend.localhost:')) {
@@ -695,7 +702,7 @@ async function waitForAutomaticReview(
     if (reviewPath) break;
     await delay(150);
   }
-  assert(reviewPath, 'Namefi did not open DNS review automatically.');
+  assert(reviewPath, 'The launch did not open DNS review automatically.');
   const review = new URL(reviewPath, page.url());
   assert.equal(review.origin, new URL(page.url()).origin);
   await page.evaluate(
@@ -978,6 +985,92 @@ async function checkNeutralBuild() {
     console.log(
       'PASS: standalone Domain Connect approval, rejection, callback, and tab closure.',
     );
+  } finally {
+    await context.close();
+  }
+}
+
+async function checkCustomBridge(port: number, resend: string) {
+  const origin = `http://dns-fixture.localhost:${port}`;
+  const reviewBasePath = '/settings/dns/setup';
+  const homePath = '/settings/dns';
+  const profilePath = resolve(scratch, 'custom-profile.json');
+  const bundle = resolve(scratch, 'custom-extension');
+  await writeFile(
+    profilePath,
+    JSON.stringify({
+      origin,
+      reviewBasePath,
+      homePath,
+      apps: ['resend'],
+      name: 'Fixture DNS Connector',
+      shortName: 'Fixture DNS',
+      description: 'Exercise a custom guided bridge.',
+      actionTitle: 'Connect an app',
+    }),
+  );
+  await exec(process.execPath, [resolve(import.meta.dir, 'build.ts'), bundle], {
+    env: {
+      ...process.env,
+      DOMAIN_CONNECTOR_PROFILE: profilePath,
+      DOMAIN_CONNECTOR_TEST_RESEND_ORIGIN: resend,
+    },
+  });
+  const manifest = await Bun.file(resolve(bundle, 'manifest.json')).json();
+  assert.deepEqual(manifest.optional_host_permissions, [
+    'http://resend.localhost/*',
+  ]);
+  const context = await launchFixtureExtension(bundle, 'custom-chrome');
+  try {
+    const worker =
+      context.serviceWorkers()[0] ??
+      (await context.waitForEvent('serviceworker'));
+    const extension = new URL(worker.url()).hostname;
+    const source = context.pages()[0] ?? (await context.newPage());
+    await source.goto(`${origin}/domains/connect/start`);
+    const oldRouteReply = await sendFromLauncher<BrowserConnectionCapabilities>(
+      source,
+      extension,
+      browserConnectionCapabilitiesCommand,
+    ).catch(() => undefined);
+    assert.equal(oldRouteReply, undefined);
+    const review = await clickToolbar(context, source);
+    await review.waitForURL(origin + homePath);
+    await review.goto(origin + browserConnectionLauncherPath(reviewBasePath));
+    const capabilities = await sendFromLauncher<BrowserConnectionCapabilities>(
+      review,
+      extension,
+      browserConnectionCapabilitiesCommand,
+    );
+    assert.deepEqual(capabilities, {
+      ok: true,
+      providers: ['resend'],
+      hostnameProviders: ['resend'],
+      apexProviders: [],
+    });
+    const { partner, launchId } = await openNamefiLaunch(
+      context,
+      review,
+      extension,
+      { action: 'start', version: 1, provider: 'resend', zoneName },
+      resend + '/domains',
+    );
+    await partner.getByRole('link', { name: hostname }).click();
+    await waitForAutomaticReview(review, extension, launchId);
+    const url = new URL(review.url());
+    assert.equal(
+      url.pathname,
+      browserConnectionReviewPath('resend', reviewBasePath),
+    );
+    const attempt = parseBrowserConnectionReviewFragment(url.hash);
+    assert.equal(attempt?.extension, extension);
+    assert.equal(attempt?.attemptId, launchId);
+    assert.deepEqual(
+      [...new URLSearchParams(url.hash.slice(1)).keys()],
+      ['extension', 'attempt', 'providerTab'],
+    );
+    assert((await send<ResendBridgeReply>(review, { action: 'inspect' })).ok);
+    console.log('PASS: custom DNS provider origin, routes, and guided review.');
   } finally {
     await context.close();
   }
@@ -1267,7 +1360,7 @@ try {
         version: 1,
         provider: 'vercel',
         zoneName,
-        website: websiteAddress,
+        website: { hostname: www, redirectFrom: zoneName },
       },
       `${provider}/dashboard`,
     );
@@ -1546,8 +1639,8 @@ try {
       const { provider, siteId, verified, verification } = site;
       gitLabHostnameSetup = provider === 'gitlab-pages';
       const withHostname = gitLabHostnameSetup || provider === 'netlify';
-      const { dashboardPath, reviewPath } =
-        browserConnectionProviders[provider];
+      const { dashboardPath } = browserConnectionProviders[provider];
+      const reviewPath = browserConnectionReviewPath(provider);
       const origin = hostedOrigin(site, address.port);
       const guidedReview = await context.newPage();
       await guidedReview.goto(launchUrl);
@@ -1667,7 +1760,7 @@ try {
     const netlifyToolbarReview = await openReview(
       context,
       netlifyLaunch.partner,
-      namefi + browserConnectionProviders.netlify.reviewPath,
+      namefi + browserConnectionReviewPath('netlify'),
     );
     assert.deepEqual(
       await send<HostedSiteBridgeReply>(netlifyToolbarReview, {
@@ -1780,6 +1873,7 @@ try {
   } finally {
     await context.close();
   }
+  await checkCustomBridge(address.port, resend);
 } finally {
   server.close();
   await rm(scratch, { recursive: true, force: true });

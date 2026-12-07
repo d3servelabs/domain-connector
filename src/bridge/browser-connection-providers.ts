@@ -3,28 +3,24 @@ const hostedSiteProviders = {
     name: 'Netlify',
     origin: 'https://app.netlify.com',
     dashboardPath: '/',
-    reviewPath: '/domains/connect/netlify',
     subdomainOnly: false,
   },
   'github-pages': {
     name: 'GitHub Pages',
     origin: 'https://github.com',
     dashboardPath: '/dashboard',
-    reviewPath: '/domains/connect/github-pages',
     subdomainOnly: false,
   },
   'cloudflare-pages': {
     name: 'Cloudflare Pages',
     origin: 'https://dash.cloudflare.com',
     dashboardPath: '/?to=/:account/workers-and-pages',
-    reviewPath: '/domains/connect/cloudflare-pages',
     subdomainOnly: true,
   },
   'gitlab-pages': {
     name: 'GitLab Pages',
     origin: 'https://gitlab.com',
     dashboardPath: '/dashboard/projects',
-    reviewPath: '/domains/connect/gitlab-pages',
     subdomainOnly: false,
   },
 } as const;
@@ -59,19 +55,16 @@ export const browserConnectionProviders = {
     name: 'Vercel',
     origin: 'https://vercel.com',
     dashboardPath: '/dashboard',
-    reviewPath: '/domains/connect/vercel',
   },
   resend: {
     name: 'Resend',
     origin: 'https://resend.com',
     dashboardPath: '/domains',
-    reviewPath: '/domains/connect/resend',
   },
   render: {
     name: 'Render',
     origin: 'https://dashboard.render.com',
     dashboardPath: '/',
-    reviewPath: '/domains/connect/render',
   },
   ...hostedSiteProviders,
 } as const;

@@ -1,15 +1,19 @@
 import './domain-connect-menu';
 import {
   type BrowserConnectionLaunchCommand,
-  browserConnectionCapabilitiesCommand,
+  type BrowserConnectionCapabilities,
   type BrowserConnectionLaunchReply,
   type BrowserConnectionStartReply,
   browserConnectionBridgeVersion,
-  browserConnectionStartPath,
+  browserConnectionLauncherPath,
+  browserConnectionReviewPath,
+  formatBrowserConnectionReviewFragment,
+  isBrowserConnectionCapabilitiesCommand,
+  parseBrowserConnectionLaunchCommand,
+  parseBrowserConnectionReviewCommand,
 } from './bridge/browser-extension-bridge';
 import {
   browserConnectionProviders,
-  browserConnectionProvidersList,
   type BrowserConnectionProvider,
   isBrowserConnectionProvider,
 } from './bridge/browser-connection-providers';
@@ -30,8 +34,15 @@ import { resendAdapter } from './providers/resend/adapter';
 import { renderAdapter } from './providers/render/adapter';
 import { vercelAdapter } from './providers/vercel/adapter';
 
-declare const NAMEFI_ORIGIN: string;
+declare const DNS_PROVIDER_ORIGIN: string;
+declare const GUIDED_REVIEW_BASE_PATH: string;
+declare const GUIDED_HOME_PATH: string;
+declare const GUIDED_APPS: BrowserConnectionProvider[];
 declare const PROVIDER_ORIGINS: Record<BrowserConnectionProvider, string>;
+
+const startPath = browserConnectionLauncherPath(GUIDED_REVIEW_BASE_PATH);
+const reviewPathFor = (provider: BrowserConnectionProvider) =>
+  browserConnectionReviewPath(provider, GUIDED_REVIEW_BASE_PATH);
 
 const adapters = {
   render: renderAdapter(PROVIDER_ORIGINS.render),
@@ -53,13 +64,10 @@ const adapters = {
 } satisfies Record<BrowserConnectionProvider, ProviderAdapter>;
 
 const providersByOrigin = new Map(
-  browserConnectionProvidersList.map((id) => [PROVIDER_ORIGINS[id], id]),
+  GUIDED_APPS.map((id) => [PROVIDER_ORIGINS[id], id]),
 );
 const providersByReviewPath = new Map<string, BrowserConnectionProvider>(
-  browserConnectionProvidersList.map((id) => [
-    browserConnectionProviders[id].reviewPath,
-    id,
-  ]),
+  GUIDED_APPS.map((id) => [reviewPathFor(id), id]),
 );
 
 type StartRequest = {
@@ -85,7 +93,6 @@ type ToolbarIntent = {
   expiresAt: number;
 };
 
-const attemptIdPattern = /^[0-9a-f-]{36}$/;
 const busy = new Set<number>();
 const keyFor = (id: number) => `browser-connection:${id}`;
 const launchKeyFor = (id: number) => `browser-connection-launch:${id}`;
@@ -142,14 +149,16 @@ function tabLaunchPage(intent: StartIntent) {
       ).href;
 }
 
-function getNamefiPath(sender: Sender): string | undefined {
+function getDnsProviderPath(sender: Sender): string | undefined {
   if (sender.frameId !== 0 || sender.tab?.id === undefined || !sender.url)
     return;
   const documentUrl = new URL(sender.url);
-  if (documentUrl.origin !== NAMEFI_ORIGIN) return;
+  if (documentUrl.origin !== DNS_PROVIDER_ORIGIN) return;
   // Chrome keeps the document URL across History API navigation.
   const currentUrl = sender.tab.url ? new URL(sender.tab.url) : documentUrl;
-  return currentUrl.origin === NAMEFI_ORIGIN ? currentUrl.pathname : undefined;
+  return currentUrl.origin === DNS_PROVIDER_ORIGIN
+    ? currentUrl.pathname
+    : undefined;
 }
 
 function parseStart(value: unknown): StartRequest | null {
@@ -160,26 +169,12 @@ function parseStart(value: unknown): StartRequest | null {
     action !== 'start' ||
     version !== browserConnectionBridgeVersion ||
     !isBrowserConnectionProvider(provider) ||
+    !GUIDED_APPS.includes(provider) ||
     !isHostname(zoneName)
   )
     return null;
   const options = adapters[provider].parseStart(message, zoneName);
   return options ? { provider, zoneName, options } : null;
-}
-
-function parseLaunchCommand(
-  value: unknown,
-): BrowserConnectionLaunchCommand | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const { action, launchId, version } = value as Record<string, unknown>;
-  return (action === 'launch-status' ||
-    action === 'cancel-launch' ||
-    action === 'focus-launch') &&
-    typeof launchId === 'string' &&
-    attemptIdPattern.test(launchId) &&
-    version === browserConnectionBridgeVersion
-    ? { action, launchId, version }
-    : null;
 }
 
 function getLaunchRef(openerTabId: number) {
@@ -244,41 +239,17 @@ type BrowserRequest = {
   value: Record<string, unknown>;
 };
 
-function parseRequest(
-  value: unknown,
-  provider: BrowserConnectionProvider,
-): BrowserRequest | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const message = value as Record<string, unknown>;
-  const { action, attemptId, providerTabId, version } = message;
-  if (
-    version !== browserConnectionBridgeVersion ||
-    typeof action !== 'string' ||
-    typeof attemptId !== 'string' ||
-    !attemptIdPattern.test(attemptId) ||
-    typeof providerTabId !== 'number' ||
-    !Number.isSafeInteger(providerTabId) ||
-    providerTabId < 0
-  )
-    return null;
-  return { attemptId, providerTabId, provider, value: message };
-}
-
 function reviewUrl(
   provider: BrowserConnectionProvider,
   attempt: ProviderAttempt,
   providerTabId: number,
 ) {
-  const url = new URL(
-    browserConnectionProviders[provider].reviewPath,
-    NAMEFI_ORIGIN,
-  );
-  url.hash = new URLSearchParams({
+  const url = new URL(reviewPathFor(provider), DNS_PROVIDER_ORIGIN);
+  url.hash = formatBrowserConnectionReviewFragment({
     extension: chrome.runtime.id,
-    attempt: attempt.id,
-    providerTab: String(providerTabId),
-    ...(attempt.zoneName && { zone: attempt.zoneName }),
-  }).toString();
+    attemptId: attempt.id,
+    providerTabId,
+  });
   return url;
 }
 
@@ -350,7 +321,7 @@ async function continueLaunch(providerTabId: number, openerTabId?: number) {
         !('hostname' in launch.options)
       )
         return;
-      // Prepare only while the matching Namefi start page is polling.
+      // Prepare only while the matching start page is polling.
       // The extension does not request host access to read its opener tab.
       const current = await getLaunch(providerTabId);
       if (
@@ -476,17 +447,14 @@ async function launchStatus(
       return { ok: false, reason: 'expired' };
     void chrome.tabs.update(openerTabId, { active: true }).catch(() => {});
   }
-  return {
-    ok: true,
-    reviewPath: launch.reviewPath,
-    ...(!launch.reviewPath &&
-      'hostname' in launch.options &&
-      (launch.preparation?.needsInput ||
-        launch.expiresAt - Date.now() <=
-          attemptLifetimeMs - providerHandoffMs) && {
-        needsProviderInput: true as const,
-      }),
-  };
+  if (launch.reviewPath) return { ok: true, reviewPath: launch.reviewPath };
+  if (
+    'hostname' in launch.options &&
+    (launch.preparation?.needsInput ||
+      launch.expiresAt - Date.now() <= attemptLifetimeMs - providerHandoffMs)
+  )
+    return { ok: true, needsProviderInput: true };
+  return { ok: true };
 }
 
 async function openToolbarDisclosure(
@@ -522,8 +490,8 @@ async function start(tab: Tab, disclosure?: ToolbarIntent): Promise<boolean> {
   const provider = url && providersByOrigin.get(url.origin);
   const providerTabId = tab.id;
   const review = new URL(
-    provider ? browserConnectionProviders[provider].reviewPath : '/domains',
-    NAMEFI_ORIGIN,
+    provider ? reviewPathFor(provider) : GUIDED_HOME_PATH,
+    DNS_PROVIDER_ORIGIN,
   );
   if (!provider || !url || providerTabId === undefined) {
     if (disclosure) return false;
@@ -709,7 +677,7 @@ async function handleAccess(
 
 chrome.action.onClicked.addListener((tab) => {
   void start(tab).catch((error: unknown) => {
-    console.error('Could not open the Namefi connection page.', error);
+    console.error('Could not open the DNS provider connection page.', error);
   });
 });
 
@@ -760,35 +728,25 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 });
 
 chrome.runtime.onMessageExternal.addListener((value, sender, respond) => {
-  const path = getNamefiPath(sender);
+  const path = getDnsProviderPath(sender);
   const reviewTabId = sender.tab?.id;
   if (!path || reviewTabId === undefined) return;
-  if (
-    path === browserConnectionStartPath &&
-    typeof value === 'object' &&
-    value !== null &&
-    'action' in value &&
-    value.action === browserConnectionCapabilitiesCommand.action &&
-    'version' in value &&
-    value.version === browserConnectionCapabilitiesCommand.version
-  ) {
+  if (path === startPath && isBrowserConnectionCapabilitiesCommand(value)) {
     respond({
       ok: true,
-      providers: browserConnectionProvidersList,
-      hostnameProviders: browserConnectionProvidersList.filter(
+      providers: GUIDED_APPS,
+      hostnameProviders: GUIDED_APPS.filter(
         (provider) => adapters[provider].supportsHostnameStart,
       ),
-      apexProviders: ['netlify'],
-    });
+      apexProviders: GUIDED_APPS.filter(
+        (provider) => adapters[provider].supportsApexStart,
+      ),
+    } satisfies BrowserConnectionCapabilities);
     return;
   }
-  const launchCommand = parseLaunchCommand(value);
-  if (
-    path === browserConnectionStartPath ||
-    launchCommand?.action === 'cancel-launch'
-  ) {
-    const request =
-      path === browserConnectionStartPath ? parseStart(value) : null;
+  const launchCommand = parseBrowserConnectionLaunchCommand(value);
+  if (path === startPath || launchCommand?.action === 'cancel-launch') {
+    const request = path === startPath ? parseStart(value) : null;
     const reply = request
       ? openProvider(request, reviewTabId)
       : launchCommand && launchStatus(launchCommand, reviewTabId);
@@ -800,9 +758,9 @@ chrome.runtime.onMessageExternal.addListener((value, sender, respond) => {
   }
   const provider = providersByReviewPath.get(path);
   if (!provider) return;
-  const request = parseRequest(value, provider);
+  const request = parseBrowserConnectionReviewCommand(value);
   if (!request) return;
-  void handle(request, reviewTabId).then(respond, () => {
+  void handle({ ...request, provider }, reviewTabId).then(respond, () => {
     respond({ ok: false, reason: 'interrupted' });
   });
   return true;

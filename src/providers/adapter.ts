@@ -21,6 +21,7 @@ export type ReviewContext = {
 
 export type ProviderAdapter = {
   supportsHostnameStart?: true;
+  supportsApexStart?: true;
   parseStart(value: Record<string, unknown>, zoneName: string): object | null;
   bind(
     url: URL,
