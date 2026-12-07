@@ -1,5 +1,6 @@
 import { createPublicKey } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import defaults from '../build.defaults.json';
 import {
   browserConnectionProvidersList,
   isBrowserConnectionProvider,
@@ -62,29 +63,24 @@ function readIcons(value: unknown): Map<string, Buffer> {
 }
 
 export async function loadProfile(path: string | undefined) {
-  if (path === undefined) return;
-  const raw: unknown = await readFile(path, 'utf8')
-    .then((contents) => JSON.parse(contents))
-    .catch(() => {
-      throw new Error(
-        'DOMAIN_CONNECTOR_PROFILE must point to a readable JSON file.',
-      );
-    });
+  const raw: unknown =
+    path === undefined
+      ? {}
+      : await readFile(path, 'utf8')
+          .then((contents) => JSON.parse(contents))
+          .catch(() => {
+            throw new Error(
+              'DOMAIN_CONNECTOR_PROFILE must point to a readable JSON file.',
+            );
+          });
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('The build profile must be a JSON object.');
   }
-  const fields = raw as Record<string, unknown>;
-  const required = [
-    'origin',
-    'name',
-    'shortName',
-    'description',
-    'actionTitle',
-  ];
+  const overrides = raw as Record<string, unknown>;
   if (
-    Object.keys(fields).some(
+    Object.keys(overrides).some(
       (field) =>
-        !required.includes(field) &&
+        !Object.hasOwn(defaults.profile, field) &&
         !['publicKey', 'reviewBasePath', 'homePath', 'apps', 'icons'].includes(
           field,
         ),
@@ -92,6 +88,7 @@ export async function loadProfile(path: string | undefined) {
   ) {
     throw new Error('The build profile contains an unsupported field.');
   }
+  const fields: Record<string, unknown> = { ...defaults.profile, ...overrides };
   function readString(field: string) {
     const value = fields[field];
     if (typeof value !== 'string' || value.trim().length === 0) {
@@ -102,18 +99,31 @@ export async function loadProfile(path: string | undefined) {
     return value;
   }
 
-  const originValue = readString('origin');
-  const origin = URL.canParse(originValue) ? new URL(originValue) : undefined;
+  const originValue = fields.origin === null ? null : readString('origin');
+  const origin =
+    originValue === null
+      ? null
+      : URL.canParse(originValue)
+        ? new URL(originValue)
+        : undefined;
   if (
-    !origin ||
-    origin.href !== `${origin.origin}/` ||
-    (origin.protocol !== 'https:' &&
-      (origin.protocol !== 'http:' || !isLoopback(origin)))
+    origin === undefined ||
+    (origin &&
+      (origin.href !== `${origin.origin}/` ||
+        (origin.protocol !== 'https:' &&
+          (origin.protocol !== 'http:' || !isLoopback(origin)))))
   ) {
     throw new Error(
-      'The build profile origin must be an HTTPS or localhost HTTP origin.',
+      'Use an HTTPS or localhost HTTP origin, or null for standard Domain Connect only.',
     );
   }
+  if (
+    origin === null &&
+    ['actionTitle', 'apps', 'homePath', 'reviewBasePath'].some((field) =>
+      Object.hasOwn(overrides, field),
+    )
+  )
+    throw new Error('Guided setup options require a DNS dashboard origin.');
 
   const reviewBasePath =
     'reviewBasePath' in fields

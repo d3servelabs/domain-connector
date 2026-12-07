@@ -1,0 +1,13 @@
+{
+  "manifest": {
+    "manifest_version": 3,
+    "minimum_chrome_version": "120"
+  },
+  "profile": {
+    "origin": "https://namefi.io",
+    "name": "Domain Connector",
+    "shortName": "Domain Link",
+    "description": "Connect domains to websites and email services, and review Domain Connect links before applying DNS changes.",
+    "actionTitle": "Connect a domain"
+  }
+}

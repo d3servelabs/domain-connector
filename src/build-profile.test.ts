@@ -58,7 +58,63 @@ afterEach(async () => {
   await rm(scratch, { recursive: true, force: true });
 });
 
-test('builds the given QA identity and artwork, and drops both on an unbranded rebuild', async () => {
+test('defaults to the neutral guided build for Namefi', async () => {
+  const manifest = await build();
+  expect(manifest).toMatchObject({
+    name: 'Domain Connector',
+    short_name: 'Domain Link',
+    homepage_url: 'https://namefi.io',
+    externally_connectable: { matches: ['https://namefi.io/*'] },
+    background: { service_worker: 'worker.js' },
+    action: { default_title: 'Connect a domain' },
+  });
+  expect(manifest).not.toHaveProperty('key');
+  expect(await readFile(join(scratch, 'icons/48.png'))).toEqual(
+    await readFile(new URL('../icons/48.png', import.meta.url)),
+  );
+});
+
+test('supports explicit standard-only mode and keeps its neutral branding', async () => {
+  const manifest = await build({ origin: null });
+  expect(manifest).toMatchObject({
+    name: 'Domain Connector',
+    permissions: ['storage', 'contextMenus'],
+    background: { service_worker: 'domain-connect-menu.js' },
+  });
+  for (const field of [
+    'action',
+    'externally_connectable',
+    'optional_host_permissions',
+  ]) {
+    expect(manifest).not.toHaveProperty(field);
+  }
+  await expect(build({ origin: null, apps: ['resend'] })).rejects.toThrow(
+    'Guided setup options require a DNS dashboard origin',
+  );
+});
+
+test('supports sparse brand and origin overrides independently', async () => {
+  const named = await build({
+    name: 'Example DNS Connector',
+    shortName: 'Example DNS',
+  });
+  expect(named).toMatchObject({
+    name: 'Example DNS Connector',
+    short_name: 'Example DNS',
+    homepage_url: 'https://namefi.io',
+  });
+  const alternate = await build({ origin: 'https://dns.example' });
+  expect(alternate).toMatchObject({
+    name: 'Domain Connector',
+    homepage_url: 'https://dns.example',
+    externally_connectable: { matches: ['https://dns.example/*'] },
+  });
+  expect(await readFile(join(scratch, 'worker.js'), 'utf8')).not.toContain(
+    'namefi.io',
+  );
+});
+
+test('builds the given QA identity and artwork and restores neutral artwork on rebuild', async () => {
   const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const key = publicKey
     .export({ type: 'spki', format: 'der' })
@@ -82,11 +138,12 @@ test('builds the given QA identity and artwork, and drops both on an unbranded r
   }
   const unbranded = await build(profile);
   expect(unbranded).not.toHaveProperty('key');
-  expect(unbranded).not.toHaveProperty('icons');
-  expect(unbranded.action).not.toHaveProperty('default_icon');
-  await expect(readFile(join(scratch, 'icons/48.png'))).rejects.toMatchObject({
-    code: 'ENOENT',
-  });
+  expect(unbranded.icons).toEqual(branded.icons);
+  for (const size of sizes) {
+    expect(await readFile(join(scratch, `icons/${size}.png`))).toEqual(
+      await readFile(new URL(`../icons/${size}.png`, import.meta.url)),
+    );
+  }
 });
 
 test('rejects a malformed key, an incomplete icon set, and incorrect dimensions', async () => {

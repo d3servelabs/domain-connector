@@ -6,9 +6,12 @@ import {
 } from './src/bridge/browser-connection-providers';
 import { iconPaths, isLoopback, loadProfile } from './scripts/build-profile';
 import { version as packageVersion } from './package.json';
-import manifestDefaults from './manifest.defaults.json';
+import defaults from './build.defaults.json';
 
-const profile = await loadProfile(process.env.DOMAIN_CONNECTOR_PROFILE);
+const profile = await loadProfile(
+  process.env.DOMAIN_CONNECTOR_PROFILE || undefined,
+);
+const { origin } = profile;
 const version = process.env.DOMAIN_CONNECTOR_VERSION || packageVersion;
 const versionParts = version.split('.');
 if (
@@ -29,17 +32,17 @@ if (
   );
 }
 
-const providers = profile
+const providers = origin
   ? browserConnectionProvidersList.map((id) => {
-      const { origin } = browserConnectionProviders[id];
+      const { origin: dashboardOrigin } = browserConnectionProviders[id];
       const fixture =
-        isLoopback(profile.origin) && profile.apps.includes(id)
+        isLoopback(origin) && profile.apps.includes(id)
           ? process.env[`DOMAIN_CONNECTOR_TEST_${id.toUpperCase()}_ORIGIN`]
           : undefined;
-      const url = new URL(fixture ?? origin);
+      const url = new URL(fixture ?? dashboardOrigin);
       if (
         url.href !== `${url.origin}/` ||
-        (url.origin !== origin &&
+        (url.origin !== dashboardOrigin &&
           (url.protocol !== 'http:' || !isLoopback(url)))
       ) {
         throw new Error(
@@ -55,7 +58,7 @@ if (new Set(providers.map(({ url }) => url.origin)).size !== providers.length) {
 
 const extensionProject = import.meta.dir;
 const outdir = resolve(process.argv[2] ?? resolve(extensionProject, 'dist'));
-const worker = profile ? 'worker' : 'domain-connect-menu';
+const worker = origin ? 'worker' : 'domain-connect-menu';
 await mkdir(outdir, { recursive: true });
 const [projectPath, outputPath] = await Promise.all([
   realpath(extensionProject),
@@ -76,6 +79,7 @@ if (
     'docs',
     'icons',
     'node_modules',
+    'profiles',
     'scripts',
     'src',
   ].includes(outputDirectory)
@@ -111,15 +115,14 @@ const result = await Bun.build({
   target: 'browser',
   format: 'esm',
   env: 'disable',
-  minify: profile ? false : { syntax: true },
+  minify: origin ? false : { syntax: true },
   define: {
-    GUIDED_SETUP: String(Boolean(profile)),
-    GUIDED_SETUP_ICONS: String(Boolean(profile?.icons)),
-    ...(profile && {
-      DNS_PROVIDER_ORIGIN: JSON.stringify(profile.origin.origin),
+    GUIDED_SETUP: String(Boolean(origin)),
+    ...(origin && {
+      DNS_PROVIDER_ORIGIN: JSON.stringify(origin.origin),
       GUIDED_REVIEW_BASE_PATH: JSON.stringify(profile.reviewBasePath),
       GUIDED_HOME_PATH: JSON.stringify(profile.homePath),
-      GUIDED_EXTENSION_NAME: JSON.stringify(profile.shortName),
+      GUIDED_EXTENSION_NAME: JSON.stringify(profile.name),
       GUIDED_APPS: JSON.stringify(profile.apps),
       PROVIDER_ORIGINS: JSON.stringify(
         Object.fromEntries(providers.map(({ id, url }) => [id, url.origin])),
@@ -134,50 +137,48 @@ const result = await Bun.build({
 });
 if (!result.success) throw new AggregateError(result.logs, 'Build failed.');
 
-if (profile?.icons) await mkdir(iconOutput, { recursive: true });
+await mkdir(iconOutput, { recursive: true });
 await Promise.all([
   cp(
     resolve(extensionProject, 'src/connect.html'),
     resolve(outputPath, 'connect.html'),
   ),
-  rm(resolve(outputPath, profile ? 'domain-connect-menu.js' : 'worker.js'), {
+  rm(resolve(outputPath, origin ? 'domain-connect-menu.js' : 'worker.js'), {
     force: true,
   }),
-  ...(profile?.icons
+  ...(profile.icons
     ? [...profile.icons].map(([path, bytes]) =>
         writeFile(resolve(outputPath, path), bytes),
       )
     : Object.values(iconPaths).map((path) =>
-        rm(resolve(outputPath, path), { force: true }),
+        cp(resolve(projectPath, path), resolve(outputPath, path)),
       )),
 ]);
 
 // Manifest match patterns omit ports. The worker checks the exact origin.
 const manifest = {
-  ...manifestDefaults,
+  ...defaults.manifest,
+  name: profile.name,
+  short_name: profile.shortName,
+  description: profile.description,
   version,
-  permissions: profile
+  icons: iconPaths,
+  ...(profile.publicKey && { key: profile.publicKey }),
+  permissions: origin
     ? ['activeTab', 'scripting', 'storage', 'contextMenus']
     : ['storage', 'contextMenus'],
   background: { service_worker: `${worker}.js`, type: 'module' },
-  ...(profile && {
-    name: profile.name,
-    short_name: profile.shortName,
-    description: profile.description,
-    ...(profile.publicKey && { key: profile.publicKey }),
-    homepage_url: profile.origin.origin,
+  ...(origin && {
+    homepage_url: origin.origin,
     optional_host_permissions: providers
       .filter(({ id }) => profile.apps.includes(id))
       .map(({ url }) => `${url.protocol}//${url.hostname}/*`),
-    ...(profile.icons && { icons: iconPaths }),
     action: {
       default_title: profile.actionTitle,
-      ...(profile.icons && {
-        default_icon: { 16: iconPaths[16], 32: iconPaths[32] },
-      }),
+      default_icon: { 16: iconPaths[16], 32: iconPaths[32] },
     },
     externally_connectable: {
-      matches: [`${profile.origin.protocol}//${profile.origin.hostname}/*`],
+      matches: [`${origin.protocol}//${origin.hostname}/*`],
     },
   }),
   ...(providers.some(({ url }) => isLoopback(url)) && {

@@ -8,8 +8,8 @@ import {
 } from './domain-connect';
 
 declare const GUIDED_SETUP: boolean;
-declare const GUIDED_SETUP_ICONS: boolean;
 declare const GUIDED_EXTENSION_NAME: string;
+declare const DNS_PROVIDER_ORIGIN: string;
 declare const PROVIDER_NAMES: Record<BrowserConnectionProvider, string>;
 
 const heading = document.getElementById('heading');
@@ -22,12 +22,10 @@ if (!heading || !description || !error || !(allow instanceof HTMLButtonElement))
 const controls = { heading, description, error, allow };
 const reviewId = location.hash.slice(1);
 if (GUIDED_SETUP && !reviewId) {
-  if (GUIDED_SETUP_ICONS) {
-    const logo = new Image(32, 32);
-    logo.src = 'icons/48.png';
-    logo.alt = '';
-    heading.before(logo);
-  }
+  const logo = new Image(32, 32);
+  logo.src = 'icons/48.png';
+  logo.alt = '';
+  heading.before(logo);
   document.title = `Connect with ${GUIDED_EXTENSION_NAME}`;
   heading.textContent = document.title;
   await showDashboardConsent(controls);
@@ -85,7 +83,9 @@ async function showDashboardConsent({
     const providerName = PROVIDER_NAMES[context.provider];
     const { needsConsent, originPattern } = context;
     const destination =
-      context.source === 'toolbar' ? GUIDED_EXTENSION_NAME : providerName;
+      context.source === 'toolbar'
+        ? new URL(DNS_PROVIDER_ORIGIN).host
+        : providerName;
     heading.textContent = `Connect to ${providerName}`;
     const notice =
       'The extension uses your signed-in app to add the address you choose and read its DNS settings. Your DNS provider shows the DNS changes for you to approve before publishing.';

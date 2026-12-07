@@ -12,6 +12,7 @@ import {
   type Page,
   type Worker,
 } from 'playwright';
+import defaults from './build.defaults.json';
 import type { HostedSiteBridgeReply } from './src/bridge/browser-connection/hosted-site';
 import {
   type BrowserConnectionCapabilities,
@@ -21,6 +22,7 @@ import {
   type BrowserConnectionStartCommand,
   type BrowserConnectionStartReply,
   browserConnectionLauncherPath,
+  browserConnectionStartPath,
   browserConnectionReviewPath,
   parseBrowserConnectionReviewFragment,
   type RenderBridgeCommand,
@@ -954,10 +956,16 @@ function launchFixtureExtension(bundle: string, profileName: string) {
   });
 }
 
-async function checkNeutralBuild() {
-  const bundle = resolve(scratch, 'neutral-extension');
+async function checkStandardBuild() {
+  const bundle = resolve(scratch, 'standard-extension');
   await exec(process.execPath, [resolve(import.meta.dir, 'build.ts'), bundle], {
-    env: { ...process.env, DOMAIN_CONNECTOR_PROFILE: undefined },
+    env: {
+      ...process.env,
+      DOMAIN_CONNECTOR_PROFILE: resolve(
+        import.meta.dir,
+        'profiles/standard.json',
+      ),
+    },
   });
   const manifest = await Bun.file(resolve(bundle, 'manifest.json')).json();
   assert.deepEqual(manifest.permissions, ['storage', 'contextMenus']);
@@ -968,11 +976,10 @@ async function checkNeutralBuild() {
     'key',
     'homepage_url',
     'action',
-    'icons',
   ]) {
     assert(!Object.hasOwn(manifest, field), field);
   }
-  const context = await launchFixtureExtension(bundle, 'neutral-chrome');
+  const context = await launchFixtureExtension(bundle, 'standard-chrome');
   try {
     const worker =
       context.serviceWorkers()[0] ??
@@ -986,6 +993,48 @@ async function checkNeutralBuild() {
     console.log(
       'PASS: standalone Domain Connect approval, rejection, callback, and tab closure.',
     );
+  } finally {
+    await context.close();
+  }
+}
+
+async function checkDefaultGuidedBuild() {
+  const bundle = resolve(scratch, 'default-extension');
+  await exec(process.execPath, [resolve(import.meta.dir, 'build.ts'), bundle], {
+    env: { ...process.env, DOMAIN_CONNECTOR_PROFILE: undefined },
+  });
+  const context = await launchFixtureExtension(bundle, 'default-chrome');
+  try {
+    const worker =
+      context.serviceWorkers()[0] ??
+      (await context.waitForEvent('serviceworker'));
+    const extension = new URL(worker.url()).hostname;
+    const page = context.pages()[0] ?? (await context.newPage());
+    const { origin } = defaults.profile;
+    await context.route(`${origin}/**`, (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<title>DNS fixture</title>',
+      }),
+    );
+    await page.goto(origin + browserConnectionStartPath);
+    const capabilities = await sendFromLauncher<BrowserConnectionCapabilities>(
+      page,
+      extension,
+      browserConnectionCapabilitiesCommand,
+    );
+    assert(capabilities.providers.includes('vercel'));
+    await context.route('https://unrelated.example/**', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<title>Other DNS fixture</title>',
+      }),
+    );
+    await page.goto('https://unrelated.example' + browserConnectionStartPath);
+    await assert.rejects(
+      sendFromLauncher(page, extension, browserConnectionCapabilitiesCommand),
+    );
+    console.log('PASS: default guided build accepts the Namefi launcher.');
   } finally {
     await context.close();
   }
@@ -1078,7 +1127,8 @@ async function checkCustomBridge(port: number, resend: string) {
 }
 
 try {
-  await checkNeutralBuild();
+  await checkStandardBuild();
+  await checkDefaultGuidedBuild();
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const address = server.address();
   assert(address && typeof address !== 'string');
@@ -1119,8 +1169,11 @@ try {
   assert.equal(manifest.short_name, profile.shortName);
   assert.equal(manifest.description, profile.description);
   assert.equal(manifest.action.default_title, profile.actionTitle);
-  assert(!Object.hasOwn(manifest, 'icons'));
-  assert(!Object.hasOwn(manifest.action, 'default_icon'));
+  assert.equal(manifest.icons[48], 'icons/48.png');
+  assert.deepEqual(manifest.action.default_icon, {
+    16: 'icons/16.png',
+    32: 'icons/32.png',
+  });
   assert.equal(manifest.homepage_url, dnsDashboard);
   assert.equal(manifest.key, profile.publicKey);
   assert.deepEqual(manifest.externally_connectable.matches, [
@@ -1164,9 +1217,13 @@ try {
 
     const review = await clickToolbar(context, source);
     await review.waitForURL(consentUrl);
+    await review.waitForFunction(
+      () =>
+        document.querySelector<HTMLImageElement>('img[src="icons/48.png"]')
+          ?.naturalWidth === 48,
+    );
     const consent = review.getByRole('button');
     await consent.waitFor();
-    assert.equal(await review.locator('main img').count(), 0);
     const beforeConsent = await worker.evaluate(async (key) => {
       const { storage } = (globalThis as WorkerGlobals).chrome;
       return {

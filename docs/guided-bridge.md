@@ -4,9 +4,9 @@ The guided bridge connects a DNS dashboard to a supported app dashboard in Chrom
 
 ## Configure the DNS dashboard
 
-[Build the extension with a profile](../README.md#build-with-guided-setup). Set `origin` to the trusted, exact origin of the DNS dashboard, including the port if present. Send bridge messages from top-level pages on that origin. The extension uses the profile’s `shortName` in guided setup and the app dashboard indicator.
+The default build trusts `https://namefi.io` for guided setup. For another DNS dashboard, set `origin` to its trusted, exact origin, including the port if present. Send bridge messages from top-level pages on that origin. Overrides that omit `origin` inherit Namefi. [Build profiles](../README.md#build-profiles)
 
-The optional `icons` profile field supplies distributable PNG artwork for the Chrome extension and the guided consent screen. [Build profile](../README.md#build-with-guided-setup)
+The extension uses the profile’s full `name` in guided setup and the app dashboard indicator. The optional `icons` field replaces the generic PNG artwork for Chrome and the guided consent screen. [Branding options](../README.md#build-with-guided-setup)
 
 | Profile or route | Default | What the DNS dashboard serves |
 | --- | --- | --- |
