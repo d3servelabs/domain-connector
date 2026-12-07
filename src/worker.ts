@@ -389,6 +389,23 @@ async function discardLaunch({ id, providerTabId }: LaunchRef) {
   await chrome.storage.session.remove(keys);
 }
 
+async function focusReviewFromProvider(
+  launch: StartIntent,
+  providerUrl: string,
+) {
+  const { openerTabId, providerTabId } = launch;
+  const { windowId } = await chrome.tabs.get(openerTabId);
+  if (windowId === undefined || !(await chrome.windows.get(windowId)).focused)
+    return;
+  const provider = await chrome.tabs.get(providerTabId);
+  if (
+    provider.active &&
+    provider.windowId === windowId &&
+    committedTabUrl(provider) === providerUrl
+  )
+    await chrome.tabs.update(openerTabId, { active: true });
+}
+
 async function launchStatus(
   request: BrowserConnectionLaunchCommand,
   openerTabId: number,
@@ -445,7 +462,8 @@ async function launchStatus(
       return { ok: false, reason: 'wrong-tab' };
     if ((await getLaunch(providerTabId))?.id !== ref.id)
       return { ok: false, reason: 'expired' };
-    void chrome.tabs.update(openerTabId, { active: true }).catch(() => {});
+    if (tab.active)
+      await focusReviewFromProvider(launch, current.href).catch(() => {});
   }
   if (launch.reviewPath) return { ok: true, reviewPath: launch.reviewPath };
   if (

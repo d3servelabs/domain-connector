@@ -7,6 +7,8 @@ declare const GUIDED_EXTENSION_NAME: string;
 export type Tab = {
   id?: number;
   openerTabId?: number;
+  active?: boolean;
+  windowId?: number;
   url?: string;
   pendingUrl?: string;
   status?: string;
@@ -72,6 +74,7 @@ type WorkerChrome = {
     };
     onRemoved: { addListener(listener: (id: number) => void): void };
   };
+  windows: { get(id: number): Promise<{ focused: boolean }> };
   permissions: {
     contains(options: { origins: string[] }): Promise<boolean>;
     request(options: { origins: string[] }): Promise<boolean>;
@@ -138,11 +141,7 @@ export async function runDashboardScript<T, Args extends unknown[]>(
     target: { tabId, frameIds: [0] },
     world: 'ISOLATED',
     func: setAutomationIndicator,
-    args: [
-      operationId,
-      origin,
-      `Automated by the ${GUIDED_EXTENSION_NAME} extension`,
-    ],
+    args: [operationId, origin, `${GUIDED_EXTENSION_NAME} is working`],
   });
   if (!document?.result) return;
 

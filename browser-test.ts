@@ -713,6 +713,19 @@ async function waitForAutomaticReview(
   );
 }
 
+async function reviewTabIsActive(worker: Worker, review: Page) {
+  const launch = parseBrowserConnectionReviewFragment(
+    new URL(review.url()).hash,
+  );
+  assert(launch);
+  return worker.evaluate(async (id) => {
+    const { tabs } = (globalThis as WorkerGlobals).chrome;
+    const { openerTabId } = await tabs.get(id);
+    if (openerTabId === undefined) throw Error('Missing launch opener');
+    return (await tabs.get(openerTabId)).active;
+  }, launch.providerTabId);
+}
+
 async function openGuidedLaunch(
   context: BrowserContext,
   opener: Page,
@@ -1444,6 +1457,7 @@ try {
     await website.getByRole('link', { name: 'Website' }).click();
     await website.waitForURL(`${provider}${websiteRoute}`);
     await waitForAutomaticReview(websiteReview, extension, launchId);
+    assert.equal(await reviewTabIsActive(worker, websiteReview), true);
     await websiteReview.waitForURL(`${dnsDashboard}/domains/connect/vercel#*`);
     const guided = await send(websiteReview, { action: 'context' });
     assert(guided.ok && guided.website);
@@ -1640,7 +1654,11 @@ try {
     assert(renderPrepared);
     assert.equal(await renderField.inputValue(), hostname);
     await renderForm.getByRole('button', { name: 'Add Custom Domain' }).click();
+    const unrelated = await context.newPage();
+    await unrelated.bringToFront();
     await waitForAutomaticReview(renderReview, extension, renderLaunchId);
+    assert.equal(await reviewTabIsActive(worker, renderReview), false);
+    await unrelated.close();
     await renderReview.waitForURL(`${dnsDashboard}/domains/connect/render#*`);
     assert.deepEqual(
       await send<RenderBridgeReply>(renderReview, { action: 'inspect' }),
