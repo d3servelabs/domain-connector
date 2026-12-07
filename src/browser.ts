@@ -4,9 +4,15 @@ import { setAutomationIndicator } from './automation-indicator';
 
 declare const GUIDED_EXTENSION_NAME: string;
 
+export function automationStatus() {
+  return `${GUIDED_EXTENSION_NAME} is working`;
+}
+
 export type Tab = {
   id?: number;
   openerTabId?: number;
+  active?: boolean;
+  windowId?: number;
   url?: string;
   pendingUrl?: string;
   status?: string;
@@ -72,6 +78,10 @@ type WorkerChrome = {
     };
     onRemoved: { addListener(listener: (id: number) => void): void };
   };
+  windows: {
+    get(id: number): Promise<{ focused: boolean }>;
+    update(id: number, options: { focused: true }): Promise<unknown>;
+  };
   permissions: {
     contains(options: { origins: string[] }): Promise<boolean>;
     request(options: { origins: string[] }): Promise<boolean>;
@@ -127,6 +137,26 @@ export const chrome = (
   globalThis as typeof globalThis & { chrome: WorkerChrome }
 ).chrome;
 
+export function setGuidedIndicator(
+  tabId: number,
+  operationId: string,
+  progress?: {
+    origin: string;
+    label: string;
+    expiresAt: number;
+    actionLabel?: string;
+  },
+) {
+  return chrome.scripting.executeScript({
+    target: { tabId, frameIds: [0] },
+    world: 'ISOLATED',
+    func: setAutomationIndicator,
+    args: progress
+      ? [operationId, progress.origin, progress.label, progress]
+      : [operationId],
+  });
+}
+
 export async function runDashboardScript<T, Args extends unknown[]>(
   tabId: number,
   origin: string,
@@ -138,11 +168,7 @@ export async function runDashboardScript<T, Args extends unknown[]>(
     target: { tabId, frameIds: [0] },
     world: 'ISOLATED',
     func: setAutomationIndicator,
-    args: [
-      operationId,
-      origin,
-      `Automated by the ${GUIDED_EXTENSION_NAME} extension`,
-    ],
+    args: [operationId, origin, automationStatus()],
   });
   if (!document?.result) return;
 

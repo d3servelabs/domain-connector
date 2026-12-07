@@ -41,6 +41,7 @@ export type VercelBridgeReply =
       selection: VercelHostname | null;
       zoneName?: string;
       websiteAddresses?: true;
+      deferReviewFocus?: true;
       website?: VercelHostname;
       dashboard?: VercelDashboardState;
     }

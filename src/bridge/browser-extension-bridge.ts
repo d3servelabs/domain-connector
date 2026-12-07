@@ -59,7 +59,10 @@ export type BrowserBridgeFailure = {
   reason: 'expired' | 'wrong-tab' | 'busy' | 'interrupted';
 };
 
-export type BrowserConnectionStartInput = { zoneName: string } & (
+export type BrowserConnectionStartInput = {
+  zoneName: string;
+  deferReviewFocus?: true;
+} & (
   | {
       provider: 'vercel';
       website: Omit<VercelHostname, 'zoneName'> & { zoneName?: string };
@@ -89,6 +92,11 @@ export type BrowserConnectionLaunchReply =
   | { ok: true; reviewPath: string; needsProviderInput?: never }
   | { ok: true; reviewPath?: never; needsProviderInput?: true }
   | BrowserBridgeFailure;
+
+export type BrowserConnectionReviewHandoffCommand = {
+  action: 'review-handoff';
+  outcome: 'ready' | 'provider-input' | 'failed';
+};
 
 export type BrowserConnectionReviewContext = {
   extension: string;

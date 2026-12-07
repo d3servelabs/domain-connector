@@ -19,6 +19,7 @@ import {
   browserConnectionCapabilitiesCommand,
   type BrowserConnectionLaunchCommand,
   type BrowserConnectionLaunchReply,
+  type BrowserConnectionReviewHandoffCommand,
   type BrowserConnectionStartCommand,
   type BrowserConnectionStartReply,
   browserConnectionLauncherPath,
@@ -634,7 +635,11 @@ async function openReview(context: BrowserContext, source: Page, url: string) {
 
 async function send<Reply = VercelBridgeReply>(
   page: Page,
-  command: VercelBridgeCommand | ResendBridgeCommand | RenderBridgeCommand,
+  command:
+    | VercelBridgeCommand
+    | ResendBridgeCommand
+    | RenderBridgeCommand
+    | BrowserConnectionReviewHandoffCommand,
 ) {
   return page.evaluate(async (data) => {
     const params = new URLSearchParams(location.hash.slice(1));
@@ -711,6 +716,22 @@ async function waitForAutomaticReview(
     (href) => history.replaceState(null, '', href),
     review.href,
   );
+}
+
+async function foregroundTab(worker: Worker, review: Page) {
+  const launch = parseBrowserConnectionReviewFragment(
+    new URL(review.url()).hash,
+  );
+  assert(launch);
+  return worker.evaluate(async (id) => {
+    const { tabs } = (globalThis as WorkerGlobals).chrome;
+    const provider = await tabs.get(id);
+    if (provider.openerTabId === undefined)
+      throw Error('Missing launch opener');
+    const opener = await tabs.get(provider.openerTabId);
+    if (provider.active) return 'provider';
+    return opener.active ? 'review' : 'other';
+  }, launch.providerTabId);
 }
 
 async function openGuidedLaunch(
@@ -1421,6 +1442,7 @@ try {
         version: 1,
         provider: 'vercel',
         zoneName,
+        deferReviewFocus: true,
         website: { hostname: www, redirectFrom: zoneName },
       },
       `${provider}/dashboard`,
@@ -1449,6 +1471,10 @@ try {
     assert(guided.ok && guided.website);
     assert.equal(guided.zoneName, zoneName);
     assert.deepEqual(guided.website, websiteAddress);
+    assert.equal(guided.deferReviewFocus, true);
+    const indicator = website.getByTestId('extension.automation.indicator');
+    await indicator.waitFor();
+    assert.equal(await foregroundTab(worker, websiteReview), 'provider');
     assert.equal(context.pages().length, tabsBeforeReview);
     assert.deepEqual(
       await send(websiteReview, {
@@ -1514,6 +1540,84 @@ try {
         pairReady.dashboard.httpsReady === true,
       JSON.stringify(pairReady),
     );
+
+    const handoff = (
+      outcome: BrowserConnectionReviewHandoffCommand['outcome'],
+    ) =>
+      send<{ ok: boolean }>(websiteReview, {
+        action: 'review-handoff',
+        outcome,
+      });
+    assert.deepEqual(await handoff('provider-input'), { ok: true });
+    assert.equal(await foregroundTab(worker, websiteReview), 'provider');
+    await website.reload();
+    await indicator.waitFor();
+
+    const other = await context.newPage();
+    await other.bringToFront();
+    assert.deepEqual(await handoff('ready'), { ok: true });
+    assert.equal(await foregroundTab(worker, websiteReview), 'other');
+    await website.bringToFront();
+    // The accessible button lives in a closed shadow root.
+    const inspector = await context.newCDPSession(website);
+    const { nodes } = await inspector.send('Accessibility.getFullAXTree');
+    const action = nodes.find(
+      (node) =>
+        node.role?.value === 'button' && node.name?.value === 'Review DNS',
+    );
+    assert(action?.backendDOMNodeId);
+    const { model } = await inspector.send('DOM.getBoxModel', {
+      backendNodeId: action.backendDOMNodeId,
+    });
+    await website.mouse.click(
+      (model.content[0] + model.content[4]) / 2,
+      (model.content[1] + model.content[5]) / 2,
+    );
+    await inspector.detach();
+    await websiteReview.waitForFunction(() => document.hasFocus());
+    assert.equal(await foregroundTab(worker, websiteReview), 'review');
+    await other.close();
+
+    for (const deferReviewFocus of [true, undefined] as const) {
+      const nextReview = await context.newPage();
+      await nextReview.goto(launchUrl);
+      const next = await openGuidedLaunch(
+        context,
+        nextReview,
+        extension,
+        {
+          action: 'start',
+          version: 1,
+          provider: 'vercel',
+          zoneName,
+          website: { hostname: www },
+          deferReviewFocus,
+        },
+        `${provider}/dashboard`,
+        'already-granted',
+      );
+      await next.partner.getByRole('link', { name: 'Website' }).click();
+      await next.partner.waitForURL(provider + websiteRoute);
+      await waitForAutomaticReview(nextReview, extension, next.launchId);
+      if (deferReviewFocus) {
+        assert.equal(await foregroundTab(worker, nextReview), 'provider');
+        assert.deepEqual(
+          await send(nextReview, {
+            action: 'review-handoff',
+            outcome: 'ready',
+          }),
+          { ok: true },
+        );
+      } else {
+        const legacy = await send(nextReview, { action: 'context' });
+        assert(legacy.ok);
+        assert.equal(legacy.deferReviewFocus, undefined);
+        await nextReview.waitForFunction(() => document.hasFocus());
+      }
+      assert.equal(await foregroundTab(worker, nextReview), 'review');
+      await next.partner.close();
+      await nextReview.close();
+    }
 
     await website.goto(provider + legacyWebsiteRoute);
     const legacyReview = await openReview(
