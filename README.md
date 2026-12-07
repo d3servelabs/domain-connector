@@ -1,6 +1,6 @@
 # Domain Connector for Chrome
 
-Connect a domain to a website or email service. The extension supports standard Domain Connect links from any DNS provider that offers synchronous approval for the requested template. It also guides Namefi users through several app dashboards.
+Connect a domain to a website or email service. The extension supports standard Domain Connect links from any DNS provider that offers synchronous approval for the requested template. Builds configured for Namefi also guide users through several app dashboards.
 
 ## Use the extension
 
@@ -21,25 +21,47 @@ bun run test
 bun run build
 ```
 
-Open `chrome://extensions`, enable **Developer mode**, and select **Load unpacked** with `dist/`. Set `NAMEFI_EXTENSION_ORIGIN` to the exact Namefi frontend origin for a local or preview build. Reload an unpacked build in Chrome after rebuilding it.
+Open `chrome://extensions`, enable **Developer mode**, and select **Load unpacked** with `dist/`. The default build supports standard Domain Connect links. Reload an unpacked build in Chrome after rebuilding it.
 
-On Linux, install `xvfb`, `xauth`, and `xdotool`, then run the browser fixture against local dashboards and a simulated DNS provider.
+On Linux, install `xvfb`, `xauth`, and `xdotool`, then run the browser fixture. It checks the default build and a guided build with a temporary profile, local dashboards, and a simulated DNS provider.
 
 ```sh
 bunx --no-install playwright install --with-deps chromium
 bun run test:browser
 ```
 
-## Reproduce a ZIP
+## Build with guided setup
 
-On each PR and push to `main`, [CI](.github/workflows/ci.yml) tests the extension, builds each release lane twice, compares the ZIP bytes, and uploads the ZIP. Each run summary shows the source commit and SHA-256. Rebuild from the same commit, lane, manifest version, and pinned Bun version. Packaging also requires Python 3.
+Set `DOMAIN_CONNECTOR_PROFILE` to the path to a JSON file outside the checkout. Supply the exact frontend origin that will send bridge messages and the display strings for the Chrome manifest.
+
+```json
+{
+  "origin": "http://localhost:3000",
+  "name": "Domain Connector Local",
+  "shortName": "Local",
+  "description": "Test guided domain setup against a local frontend.",
+  "actionTitle": "Connect a domain"
+}
+```
+
+Use an HTTPS origin for deployed frontends. For a stable unpacked Chrome extension ID, include `publicKey` as a Base64-encoded DER SubjectPublicKeyInfo public key.
 
 ```sh
-NAMEFI_EXTENSION_CHANNEL=prod bun run package /tmp/domain-connector.zip
+DOMAIN_CONNECTOR_PROFILE=/path/to/profile.json bun run build
+```
+
+## Reproduce a ZIP
+
+On each PR and push to `main`, [CI](.github/workflows/ci.yml) tests the extension, builds the default Domain Connect ZIP twice, compares the ZIP bytes, and uploads the ZIP. Each run summary shows the source commit and SHA-256. Rebuild from the same commit, manifest version, and pinned Bun version. Packaging also requires Python 3.
+
+```sh
+bun run package /tmp/domain-connector.zip
 sha256sum /tmp/domain-connector.zip
 ```
 
-Use `dev` for Namefi Dev or `prod` for Namefi production. The manifest version defaults to `package.json`. Pass `NAMEFI_EXTENSION_VERSION` to match a CI run built with an explicit version. The ZIP starts from a fresh build and has fixed file metadata. Chrome Web Store package signing happens after upload.
+The manifest version defaults to `package.json`. Set `DOMAIN_CONNECTOR_VERSION` to match a CI run built with an explicit version. To package a guided build, set `DOMAIN_CONNECTOR_PROFILE` as for an unpacked build. The ZIP starts from a fresh build and has fixed file metadata. Chrome Web Store package signing happens after upload.
+
+Maintainers use this repository's [Chrome Web Store release workflow](docs/publishing.md) for official releases.
 
 ## Code layout
 

@@ -1,4 +1,4 @@
-import { browserConnectionProviders } from './bridge/browser-connection-providers';
+import type { BrowserConnectionProvider } from './bridge/browser-connection-providers';
 import { chrome } from './browser';
 
 import {
@@ -6,6 +6,9 @@ import {
   type DomainConnectReview,
   parseDomainConnectLink,
 } from './domain-connect';
+
+declare const GUIDED_SETUP: boolean;
+declare const PROVIDER_NAMES: Record<BrowserConnectionProvider, string>;
 
 const heading = document.getElementById('heading');
 const description = document.getElementById('description');
@@ -16,8 +19,16 @@ if (!heading || !description || !error || !(allow instanceof HTMLButtonElement))
 
 const controls = { heading, description, error, allow };
 const reviewId = location.hash.slice(1);
-if (reviewId) await showDomainConnectReview(controls, reviewId);
-else await showDashboardConsent(controls);
+if (GUIDED_SETUP) {
+  const logo = new Image(32, 32);
+  logo.src = 'icons/namefi-48.png';
+  logo.alt = 'Namefi';
+  heading.before(logo);
+  document.title = 'Connect with Namefi';
+  heading.textContent = document.title;
+}
+if (GUIDED_SETUP && !reviewId) await showDashboardConsent(controls);
+else await showDomainConnectReview(controls, reviewId);
 
 type Controls = typeof controls;
 
@@ -66,7 +77,7 @@ async function showDashboardConsent({
     description.textContent =
       'Start the connection again from Namefi or the app’s domain settings.';
   } else {
-    const { name: providerName } = browserConnectionProviders[context.provider];
+    const providerName = PROVIDER_NAMES[context.provider];
     const { needsConsent, originPattern } = context;
     const destination = context.source === 'toolbar' ? 'Namefi' : providerName;
     heading.textContent = `Connect to ${providerName}`;

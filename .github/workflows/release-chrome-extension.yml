@@ -1,0 +1,120 @@
+name: Release Chrome extension
+
+on:
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: Chrome Web Store item
+        type: choice
+        options: [dev, prod]
+        default: dev
+      operation:
+        description: Check Store access, stage for review, or release after approval
+        type: choice
+        options: [check, submit, release]
+        default: check
+      version:
+        description: Chrome manifest version (required for submit and release)
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: chrome-web-store-${{ inputs.lane }}
+  cancel-in-progress: false
+
+jobs:
+  store:
+    name: Chrome Web Store ${{ inputs.operation }} (${{ inputs.lane }})
+    if: github.repository == 'd3servelabs/domain-connector' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: chrome-extension-${{ inputs.lane }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Validate release settings
+        env:
+          OPERATION: ${{ inputs.operation }}
+          VERSION: ${{ inputs.version }}
+          CHROME_WEB_STORE_PUBLISHER_ID: ${{ secrets.CHROME_WEB_STORE_PUBLISHER_ID }}
+          CHROME_WEB_STORE_ITEM_ID: ${{ secrets.CHROME_WEB_STORE_ITEM_ID }}
+          CHROME_WEB_STORE_SERVICE_ACCOUNT: ${{ secrets.CHROME_WEB_STORE_SERVICE_ACCOUNT }}
+          CHROME_WEB_STORE_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.CHROME_WEB_STORE_WORKLOAD_IDENTITY_PROVIDER }}
+          DOMAIN_CONNECTOR_PROFILE: ${{ secrets.DOMAIN_CONNECTOR_PROFILE }}
+        run: |
+          set -euo pipefail
+          if [[ "$OPERATION" != check && -z "$VERSION" ]]; then
+            echo '::error::Specify a Chrome manifest version for submit or release.'
+            exit 1
+          fi
+          for name in CHROME_WEB_STORE_PUBLISHER_ID CHROME_WEB_STORE_ITEM_ID CHROME_WEB_STORE_SERVICE_ACCOUNT CHROME_WEB_STORE_WORKLOAD_IDENTITY_PROVIDER DOMAIN_CONNECTOR_PROFILE; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::The selected release environment is missing $name."
+              exit 1
+            fi
+          done
+          if [[ ! "$CHROME_WEB_STORE_ITEM_ID" =~ ^[a-p]{32}$ ]]; then
+            echo '::error::Configure a valid Chrome Web Store item ID.'
+            exit 1
+          fi
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - name: Build and verify ZIP
+        env:
+          STORE_BUILD_PROFILE: ${{ secrets.DOMAIN_CONNECTOR_PROFILE }}
+          DOMAIN_CONNECTOR_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          umask 077
+          profile=$(mktemp "$RUNNER_TEMP/connector-profile.XXXXXX")
+          trap 'rm -f -- "$profile"' EXIT
+          printf '%s' "$STORE_BUILD_PROFILE" > "$profile"
+          unset STORE_BUILD_PROFILE ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
+          origin=$(jq -er 'select(has("publicKey") | not) | .origin' "$profile")
+          archive="$RUNNER_TEMP/domain-connector.zip"
+          DOMAIN_CONNECTOR_PROFILE="$profile" bun run package "$archive"
+          DOMAIN_CONNECTOR_PROFILE="$profile" bun run package "$RUNNER_TEMP/recheck.zip"
+          cmp "$archive" "$RUNNER_TEMP/recheck.zip"
+          version=$(unzip -p "$archive" manifest.json | jq -er --arg match "$origin/*" '
+            select(.manifest_version == 3 and .externally_connectable.matches == [$match] and (has("key") | not)) | .version
+          ')
+          {
+            printf '### Chrome Web Store package\n\n'
+            printf 'Version %s\n\nCommit %s\n\n' "$version" "$GITHUB_SHA"
+            printf 'SHA-256 %s\n' "$(sha256sum "$archive" | cut -d ' ' -f 1)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Get a Chrome Web Store access token
+        id: google
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ secrets.CHROME_WEB_STORE_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.CHROME_WEB_STORE_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: ${{ inputs.operation == 'check' && 'https://www.googleapis.com/auth/chromewebstore.readonly' || 'https://www.googleapis.com/auth/chromewebstore' }}
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Check or send the package for review
+        id: store
+        uses: hamzahamidi/publish-to-chrome-web-store@c8919147f8de0d6f1129bec36345e4a9aa638af9 # v1.2.2
+        with:
+          access-token: ${{ steps.google.outputs.access_token }}
+          publisher-id: ${{ secrets.CHROME_WEB_STORE_PUBLISHER_ID }}
+          item-id: ${{ secrets.CHROME_WEB_STORE_ITEM_ID }}
+          zip: ${{ runner.temp }}/domain-connector.zip
+          dry-run: ${{ inputs.operation == 'check' }}
+          block-on-warnings: true
+          publish-type: ${{ inputs.operation == 'release' && 'default' || 'staged' }}
+      - name: Report Store result
+        env:
+          RESULT: ${{ steps.store.outputs.result }}
+          STATE: ${{ steps.store.outputs.state }}
+          VERSION: ${{ steps.store.outputs.version }}
+        run: |
+          printf '### Chrome Web Store result\n\n**Version** %s · **Result** %s · **Store state** %s\n' \
+            "$VERSION" "$RESULT" "${STATE:-unreported}" >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash, generateKeyPairSync } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -36,28 +37,30 @@ import { domainConnectReviewKey } from './src/domain-connect';
 type WorkerGlobals = typeof globalThis & { chrome: typeof extensionChrome };
 
 const exec = promisify(execFile);
-const scratch = await mkdtemp(resolve(tmpdir(), 'namefi-vercel-chrome-'));
+const scratch = await mkdtemp(resolve(tmpdir(), 'domain-connector-chrome-'));
 const zoneName = 'lab.example';
 const hostname = `try.${zoneName}`;
-const target = 'qa12.vercel-dns-017.com.';
+const target = 'fixture-do-not-use.vercel-dns-99999.net.';
 const route = '/studio/landing/settings/domains';
 const websiteProject = '/studio/website';
 const websiteRoute = `${websiteProject}/settings/domains`;
 const legacyWebsiteRoute = '/studio/legacy/settings/domains';
 const apexWebsiteRoute = '/studio/apex/settings/domains';
 const www = `www.${zoneName}`;
-const apexAddress = '76.76.21.21';
+const apexAddress = '192.0.2.21';
+// Netlify's apex instructions use this fixed address, which the adapter checks.
+const netlifyApexAddress = '75.2.60.5';
 const websiteAttachments = new Map<
   string,
   { primary: string; redirectFrom?: string }
 >();
-const resendId = 'd91cd9bd-1176-453e-8fc1-35364d380206';
+const resendId = '10000000-0000-4000-8000-000000000001';
 const resendRoute = `/domains/add/${resendId}`;
-const renderId = 'srv-csv7mf4j1k6c73b6g81g';
+const renderId = 'srv-00000000000000000001';
 const renderProject = `/web/${renderId}`;
 const renderRoute = `${renderProject}/settings`;
-const otherRenderRoute = '/static/srv-csv7mf4j1k6c73b6g810/settings';
-const renderTarget = 'namefi-render-test.onrender.com';
+const otherRenderRoute = '/static/srv-00000000000000000002/settings';
+const renderTarget = 'fixture-do-not-use.onrender.com';
 let githubHostnameSetup = false;
 let gitLabHostnameSetup = false;
 let netlifyApexSetup = false;
@@ -72,24 +75,24 @@ type HostedSiteFixture = {
   settings: string;
 };
 
-const cloudflareAccount = '6f139758d1ec4fa08ea6372de5bdeae2';
+const cloudflareAccount = '00000000000000000000000000000001';
 const gitlabPath = `/group/project/pages/domains/${hostname}`;
-const gitlabVerification = '0123456789abcdef0123456789abcdef';
+const gitlabVerification = '00000000000000000000000000000002';
 const hostedSites: readonly HostedSiteFixture[] = [
   {
     provider: 'netlify',
-    path: '/projects/fixture/domain-management',
-    siteId: 'fixture',
-    target: 'fixture.netlify.app',
+    path: '/projects/fixture-do-not-use/domain-management',
+    siteId: 'fixture-do-not-use',
+    target: 'fixture-do-not-use.netlify.app',
     verified: false,
     settings: `
       <section><h2>Production domains</h2><ul>
-        <li><a href="https://fixture.netlify.app/">fixture.netlify.app</a><p>Netlify subdomain</p><button>Options</button></li>
+        <li><a href="https://fixture-do-not-use.netlify.app/">fixture-do-not-use.netlify.app</a><p>Netlify subdomain</p><button>Options</button></li>
         <li><a class="placeholder" href="https://${hostname}/">${hostname}</a><p>Domain alias</p><button onclick="document.querySelector('dialog').showModal()">Pending DNS verification</button><button>Options</button></li>
       </ul></section>
       <dialog aria-labelledby="netlify-dns-title"><h2 id="netlify-dns-title">Pending External DNS verification</h2>
-        <p>Add a CNAME record for try that points to fixture.netlify.app.</p>
-        <pre>try CNAME fixture.netlify.app.</pre>
+        <p>Add a CNAME record for try that points to fixture-do-not-use.netlify.app.</p>
+        <pre>try CNAME fixture-do-not-use.netlify.app.</pre>
         <button onclick="
           const dialog = this.closest('dialog');
           dialog.dataset.dismissed = 'true';
@@ -99,14 +102,14 @@ const hostedSites: readonly HostedSiteFixture[] = [
   },
   {
     provider: 'github-pages',
-    path: '/octo/fixture/settings/pages',
-    siteId: 'octo/fixture',
-    target: 'octo.github.io',
+    path: '/fixture-do-not-use/fixture/settings/pages',
+    siteId: 'fixture-do-not-use/fixture',
+    target: 'fixture-do-not-use.github.io',
     verified: true,
     settings: `
       <h1>GitHub Pages</h1><section class="js-pages-domain-status"><h2>Custom domain</h2>
-        <form action="/octo/fixture/settings/pages/cname">
-          <p>Custom domains allow you to serve your site from a domain other than <code>octo.github.io</code>.</p>
+        <form action="/fixture-do-not-use/fixture/settings/pages/cname">
+          <p>Custom domains allow you to serve your site from a domain other than <code>fixture-do-not-use.github.io</code>.</p>
           <input type="text" id="pages-cname-field" name="cname" value="${hostname}">
           <button>Save</button><input type="submit" value="Remove">
         </form>
@@ -115,9 +118,9 @@ const hostedSites: readonly HostedSiteFixture[] = [
   },
   {
     provider: 'cloudflare-pages',
-    path: `/${cloudflareAccount}/pages/view/qa-site/domains`,
-    siteId: `${cloudflareAccount}/qa-site`,
-    target: 'qa-site.pages.dev',
+    path: `/${cloudflareAccount}/pages/view/fixture-do-not-use/domains`,
+    siteId: `${cloudflareAccount}/fixture-do-not-use`,
+    target: 'fixture-do-not-use.pages.dev',
     verified: false,
     settings: `
       <h2>CNAME setup</h2>
@@ -127,7 +130,7 @@ const hostedSites: readonly HostedSiteFixture[] = [
         <span>try</span><button aria-label="Copy to clipboard"></button><span aria-live="polite"></span>
       </div>
       <p>Target</p><div>
-        <span>qa-site.pages.dev</span><button aria-label="Copy to clipboard"></button><span aria-live="polite"></span>
+        <span>fixture-do-not-use.pages.dev</span><button aria-label="Copy to clipboard"></button><span aria-live="polite"></span>
       </div>
       <button>Check DNS records</button>`,
   },
@@ -135,14 +138,14 @@ const hostedSites: readonly HostedSiteFixture[] = [
     provider: 'gitlab-pages',
     path: gitlabPath,
     siteId: 'group/project',
-    target: 'project-a1b2c3.gitlab.io',
+    target: 'fixture-do-not-use.gitlab.io',
     verified: false,
     verification: gitlabVerification,
     settings: `
       <h1>Pages Domain</h1><form class="fieldset-form" action="${gitlabPath}">
         <div class="form-group"><a href="http://${hostname}">http://${hostname}</a></div>
         <div class="form-group"><label for="domain_dns">DNS</label>
-          <input id="domain_dns" readonly value="${hostname} ALIAS project-a1b2c3.gitlab.io.">
+          <input id="domain_dns" readonly value="${hostname} ALIAS fixture-do-not-use.gitlab.io.">
         </div><div class="form-group"><label for="domain_verification">Verification status</label>
           <span class="gl-badge"><span class="gl-badge-content">Unverified</span></span>
           <input id="domain_verification" readonly value="_gitlab-pages-verification-code.${hostname} TXT gitlab-pages-verification-code=${gitlabVerification}">
@@ -167,7 +170,7 @@ function netlifyApexFixture({ path, target }: HostedSiteFixture, url?: string) {
   const saved = `<section><h2>Production domains</h2>${defaultDomain}
     <div><a>${zoneName}</a><p>Primary domain</p>${pending}<button>Options</button></div>
     <div><a>${www}</a><p>Redirects automatically to primary domain</p>${pending}<button>Options</button></div>
-    <dialog><h2>Pending External DNS verification</h2><pre>${zoneName} A 75.2.60.5</pre></dialog>
+    <dialog><h2>Pending External DNS verification</h2><pre>${zoneName} A ${netlifyApexAddress}</pre></dialog>
   </section>`;
   return `<section aria-labelledby="card-title-Production-domains">
     <h2 id="card-title-Production-domains">Production domains</h2>${defaultDomain}
@@ -276,8 +279,8 @@ function resendFixture(path?: string) {
       <table><thead><tr><th>Type</th><th>Host</th><th>Value</th><th>Priority</th><th>Status</th></tr></thead>
       <tbody>
         <tr><td>TXT</td><td><span role="button" aria-label="Copy resend._domainkey.try">resend._[…]try</span></td><td id="dkim"><span role="button" aria-label="Copy ${key}">p=AbC[…]AbC</span></td><td></td><td>Pending</td></tr>
-        <tr><td>MX</td><td>send.try</td><td>feedback-smtp.us-east-1.amazonses.com</td><td>10</td><td>Pending</td></tr>
-        <tr><td>TXT</td><td>send.try</td><td>v=spf1 include:amazonses.com ~all</td><td></td><td>Pending</td></tr>
+        <tr><td>MX</td><td>send.try</td><td>smtp.example.net</td><td>10</td><td>Pending</td></tr>
+        <tr><td>TXT</td><td>send.try</td><td>v=spf1 include:spf.example.net ~all</td><td></td><td>Pending</td></tr>
         <tr><td>TXT</td><td>_dmarc.try</td><td>v=DMARC1; p=none;</td><td></td><td>Pending</td></tr>
       </tbody></table>
       <h3>Enable Receiving</h3>
@@ -430,12 +433,12 @@ const server = createServer((request, response) => {
     if (githubHostnameSetup && hostedSite.provider === 'github-pages') {
       const { path } = hostedSite;
       const contents =
-        request.url === '/octo/fixture'
-          ? '<a href="/octo/fixture/settings">Settings</a>'
+        request.url === '/fixture-do-not-use/fixture'
+          ? '<a href="/fixture-do-not-use/fixture/settings">Settings</a>'
           : request.url === path
             ? `<section class="js-pages-domain-status">
                 <form method="post" action="${path}/cname">
-                  <p><code>octo.github.io</code></p>
+                  <p><code>fixture-do-not-use.github.io</code></p>
                   <input type="text" id="pages-cname-field" name="cname">
                   <button type="submit" disabled>Save</button>
                   <input type="submit" value="Remove" disabled>
@@ -459,7 +462,7 @@ const server = createServer((request, response) => {
                   document.body.dataset.saves = String(Number(document.body.dataset.saves ?? 0) + 1);
                 };
               </script>`
-            : '<a href="/octo/fixture">Fixture repository</a>';
+            : '<a href="/fixture-do-not-use/fixture">Fixture repository</a>';
       response.end(`<!doctype html><main>${contents}</main>`);
       return;
     }
@@ -890,9 +893,98 @@ async function checkDomainConnectApproval(
     assert.equal(dnsChanges, approves ? 1 : 0);
     await providerReview.close();
   }
+
+  const provider = 'https://closing-dns.example';
+  const link = `${provider}/v2/domainTemplates/providers/service.example/services/web/apply?domain=example.com`;
+  await context.route(link, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<button onclick="window.close()">Finish DNS approval</button>',
+    }),
+  );
+  const source = await context.newPage();
+  await source.goto(service);
+  await source.evaluate((href) => {
+    const anchor = document.createElement('a');
+    anchor.href = href;
+    anchor.textContent = 'Connect domain';
+    document.body.append(anchor);
+  }, link);
+  await source.bringToFront();
+  const reviewOpened = context.waitForEvent('page', { timeout: 5000 });
+  await source
+    .getByRole('link', { name: 'Connect domain' })
+    .click({ button: 'right' });
+  // The only installed extension's action is directly above Inspect.
+  await exec('xdotool', ['key', '--clearmodifiers', 'End', 'Up', 'Return']);
+  const review = await reviewOpened;
+  await review.waitForURL(`${consentUrl}#*`);
+  await review
+    .getByRole('button', { name: 'Continue to DNS provider' })
+    .click();
+  const closed = review.waitForEvent('close', { timeout: 5000 });
+  await review
+    .getByRole('button', { name: 'Finish DNS approval' })
+    .click()
+    .catch((error: unknown) => {
+      if (!review.isClosed()) throw error;
+    });
+  await closed;
+  assert.equal(source.url(), `${service}/`);
+  await source.getByRole('link', { name: 'Connect domain' }).waitFor();
+  await source.close();
+}
+
+function launchFixtureExtension(bundle: string, profileName: string) {
+  return chromium.launchPersistentContext(resolve(scratch, profileName), {
+    executablePath: process.env.CHROME_FOR_TESTING,
+    channel: process.env.CHROME_FOR_TESTING ? undefined : 'chromium',
+    headless: false,
+    args: [
+      `--disable-extensions-except=${bundle}`,
+      `--load-extension=${bundle}`,
+    ],
+  });
+}
+
+async function checkNeutralBuild() {
+  const bundle = resolve(scratch, 'neutral-extension');
+  await exec(process.execPath, [resolve(import.meta.dir, 'build.ts'), bundle], {
+    env: { ...process.env, DOMAIN_CONNECTOR_PROFILE: undefined },
+  });
+  const manifest = await Bun.file(resolve(bundle, 'manifest.json')).json();
+  assert.deepEqual(manifest.permissions, ['storage', 'contextMenus']);
+  for (const field of [
+    'host_permissions',
+    'optional_host_permissions',
+    'externally_connectable',
+    'key',
+    'homepage_url',
+    'action',
+  ]) {
+    assert(!Object.hasOwn(manifest, field), field);
+  }
+  const context = await launchFixtureExtension(bundle, 'neutral-chrome');
+  try {
+    const worker =
+      context.serviceWorkers()[0] ??
+      (await context.waitForEvent('serviceworker'));
+    assert.match(
+      worker.url(),
+      /^chrome-extension:\/\/[a-p]+\/domain-connect-menu\.js$/,
+    );
+    const consentUrl = `chrome-extension://${new URL(worker.url()).hostname}/connect.html`;
+    await checkDomainConnectApproval(context, worker, consentUrl);
+    console.log(
+      'PASS: standalone Domain Connect approval, rejection, callback, and tab closure.',
+    );
+  } finally {
+    await context.close();
+  }
 }
 
 try {
+  await checkNeutralBuild();
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const address = server.address();
   assert(address && typeof address !== 'string');
@@ -901,33 +993,52 @@ try {
   const resend = `http://resend.localhost:${address.port}`;
   const render = `http://render.localhost:${address.port}`;
   const bundle = resolve(scratch, 'extension');
+  const profilePath = resolve(scratch, 'fixture-profile.json');
+  const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const publicKeyBytes = publicKey.export({ type: 'spki', format: 'der' });
+  const profile = {
+    origin: namefi,
+    name: 'Domain Connector Browser Fixture',
+    shortName: 'Fixture',
+    description: 'Exercise guided setup against local fixtures.',
+    actionTitle: 'Start fixture setup',
+    publicKey: publicKeyBytes.toString('base64'),
+  };
+  await writeFile(profilePath, JSON.stringify(profile));
   await exec(process.execPath, [resolve(import.meta.dir, 'build.ts'), bundle], {
     env: {
       ...process.env,
-      NAMEFI_EXTENSION_ORIGIN: namefi,
-      NAMEFI_EXTENSION_TEST_VERCEL_ORIGIN: provider,
-      NAMEFI_EXTENSION_TEST_RESEND_ORIGIN: resend,
-      NAMEFI_EXTENSION_TEST_RENDER_ORIGIN: render,
+      DOMAIN_CONNECTOR_PROFILE: profilePath,
+      DOMAIN_CONNECTOR_TEST_VERCEL_ORIGIN: provider,
+      DOMAIN_CONNECTOR_TEST_RESEND_ORIGIN: resend,
+      DOMAIN_CONNECTOR_TEST_RENDER_ORIGIN: render,
       ...Object.fromEntries(
         hostedSites.map((site) => [
-          `NAMEFI_EXTENSION_TEST_${site.provider.toUpperCase()}_ORIGIN`,
+          `DOMAIN_CONNECTOR_TEST_${site.provider.toUpperCase()}_ORIGIN`,
           hostedOrigin(site, address.port),
         ]),
       ),
     },
   });
-  const context = await chromium.launchPersistentContext(
-    resolve(scratch, 'profile'),
-    {
-      executablePath: process.env.CHROME_FOR_TESTING,
-      channel: process.env.CHROME_FOR_TESTING ? undefined : 'chromium',
-      headless: false,
-      args: [
-        `--disable-extensions-except=${bundle}`,
-        `--load-extension=${bundle}`,
-      ],
-    },
-  );
+  const manifest = await Bun.file(resolve(bundle, 'manifest.json')).json();
+  assert.equal(manifest.name, profile.name);
+  assert.equal(manifest.short_name, profile.shortName);
+  assert.equal(manifest.description, profile.description);
+  assert.equal(manifest.action.default_title, profile.actionTitle);
+  assert.equal(manifest.homepage_url, namefi);
+  assert.equal(manifest.key, profile.publicKey);
+  assert.deepEqual(manifest.externally_connectable.matches, [
+    'http://namefi.localhost/*',
+  ]);
+  // Chrome maps the first 128 bits of the public key's SHA-256 to a–p.
+  const fixtureId = createHash('sha256')
+    .update(publicKeyBytes)
+    .digest('hex')
+    .slice(0, 32)
+    .replace(/[0-9a-f]/g, (digit) =>
+      String.fromCharCode(97 + Number.parseInt(digit, 16)),
+    );
+  const context = await launchFixtureExtension(bundle, 'guided-chrome');
   try {
     const source = context.pages()[0] ?? (await context.newPage());
     const worker =
@@ -935,6 +1046,7 @@ try {
       (await context.waitForEvent('serviceworker'));
     assert.match(worker.url(), /^chrome-extension:\/\/[a-p]+\/worker\.js$/);
     const extension = new URL(worker.url()).hostname;
+    assert.equal(extension, fixtureId);
     const consentUrl = `chrome-extension://${extension}/connect.html`;
     const consentKey = 'browser-connection-dashboard-consent-v1';
     await source.goto(provider + route);

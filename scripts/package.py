@@ -1,7 +1,6 @@
 """Build a reproducible Chrome Web Store upload ZIP."""
 
 import argparse
-import os
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,14 +9,12 @@ from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
 def package(output: Path) -> None:
     root = Path(__file__).resolve().parents[1]
-    lane = os.environ.get("NAMEFI_EXTENSION_CHANNEL") or "prod"
-    env = {**os.environ, "NAMEFI_EXTENSION_CHANNEL": lane}
     output.parent.mkdir(parents=True, exist_ok=True)
 
     with TemporaryDirectory(dir=output.parent.resolve()) as directory:
         build = Path(directory) / "dist"
         archive = Path(directory) / "extension.zip"
-        subprocess.run(["bun", "run", "build", str(build)], cwd=root, env=env, check=True)
+        subprocess.run(["bun", "run", "build", str(build)], cwd=root, check=True)
         with ZipFile(archive, "w", compression=ZIP_STORED) as zip_file:
             for path in sorted(build.rglob("*")):
                 if path.is_file():

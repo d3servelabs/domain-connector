@@ -39,12 +39,8 @@ jobs:
     needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    strategy:
-      matrix:
-        lane: [dev, prod]
     env:
-      NAMEFI_EXTENSION_CHANNEL: ${{ matrix.lane }}
-      NAMEFI_EXTENSION_VERSION: ${{ inputs.version }}
+      DOMAIN_CONNECTOR_VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -61,7 +57,7 @@ jobs:
           (umask 077; TZ=Pacific/Honolulu bun run package "$RUNNER_TEMP/second.zip")
           cmp "$RUNNER_TEMP/first.zip" "$RUNNER_TEMP/second.zip"
           version=$(unzip -p "$RUNNER_TEMP/first.zip" manifest.json | jq -er '.version')
-          file="domain-connector-$NAMEFI_EXTENSION_CHANNEL-$version.zip"
+          file="domain-connector-$version.zip"
           mv "$RUNNER_TEMP/first.zip" "$RUNNER_TEMP/$file"
           printf 'path=%s\n' "$RUNNER_TEMP/$file" >> "$GITHUB_OUTPUT"
           printf 'Commit %s\n\nSHA-256 %s\n' "$GITHUB_SHA" \
