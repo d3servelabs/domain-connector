@@ -9,6 +9,8 @@ Connect a domain to a website or email service. The extension supports standard 
 
 The guided dashboards are Cloudflare Pages, GitHub Pages, GitLab Pages, Netlify, Render, Resend, and Vercel.
 
+On a Short.io domain dashboard, the toolbar action opens Short.io’s Domain Connect confirmation. Confirm in Short.io, then approve the DNS changes with your DNS provider.
+
 ## Develop
 
 Use the Bun and Node versions in [`.bun-version`](.bun-version) and [`.nvmrc`](.nvmrc).
