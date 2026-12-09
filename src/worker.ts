@@ -21,6 +21,7 @@ import {
   type AccessAction,
   type AccessReply,
   chrome,
+  runDashboardScript,
   type Sender,
   type Tab,
 } from './browser';
@@ -32,6 +33,7 @@ import {
 import { hostedWebsite } from './providers/hosted-sites';
 import { resendAdapter } from './providers/resend/adapter';
 import { renderAdapter } from './providers/render/adapter';
+import { shortIo } from './providers/short-io/dashboard';
 import { vercelAdapter } from './providers/vercel/adapter';
 
 declare const DNS_PROVIDER_ORIGIN: string;
@@ -66,6 +68,7 @@ const adapters = {
 const providersByOrigin = new Map(
   GUIDED_APPS.map((id) => [PROVIDER_ORIGINS[id], id]),
 );
+const nativeProvidersByOrigin = new Map([[shortIo.origin, shortIo]]);
 const providersByReviewPath = new Map<string, BrowserConnectionProvider>(
   GUIDED_APPS.map((id) => [reviewPathFor(id), id]),
 );
@@ -577,6 +580,35 @@ async function start(tab: Tab, disclosure?: ToolbarIntent): Promise<boolean> {
   }
 }
 
+async function openNativeSetup(tab: Tab) {
+  const activeUrl = committedTabUrl(tab);
+  if (!activeUrl || tab.id === undefined) return false;
+  const url = new URL(activeUrl);
+  const provider = nativeProvidersByOrigin.get(url.origin);
+  if (!provider) return false;
+  if (busy.has(tab.id)) return true;
+  busy.add(tab.id);
+  try {
+    if (
+      provider.dashboardRoute.test(url.pathname) &&
+      (await runDashboardScript(
+        tab.id,
+        url.origin,
+        provider.openConfiguration,
+        activeUrl,
+      ).catch(() => false))
+    )
+      return true;
+
+    const path = provider.setupPath(url.pathname);
+    if (path && committedTabUrl(await chrome.tabs.get(tab.id)) === activeUrl)
+      await chrome.tabs.update(tab.id, { url: new URL(path, url).href });
+    return true;
+  } finally {
+    busy.delete(tab.id);
+  }
+}
+
 async function handle(
   request: BrowserRequest,
   reviewTabId: number,
@@ -694,9 +726,11 @@ async function handleAccess(
 }
 
 chrome.action.onClicked.addListener((tab) => {
-  void start(tab).catch((error: unknown) => {
-    console.error('Could not open the DNS provider connection page.', error);
-  });
+  void openNativeSetup(tab)
+    .then((handled) => handled || start(tab))
+    .catch((error: unknown) => {
+      console.error('Could not open the DNS provider connection page.', error);
+    });
 });
 
 chrome.tabs.onUpdated.addListener((providerTabId, change, tab) => {

@@ -600,7 +600,7 @@ const server = createServer((request, response) => {
 
 const delay = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-async function clickToolbar(context: BrowserContext, source: Page) {
+async function focusBrowserPage(source: Page) {
   await source.bringToFront();
   // CDP selects the tab. Xvfb also needs the browser window to own keyboard focus.
   await exec('xdotool', [
@@ -614,6 +614,10 @@ async function clickToolbar(context: BrowserContext, source: Page) {
     '--sync',
     '%1',
   ]);
+}
+
+async function clickToolbar(context: BrowserContext, source: Page) {
+  await focusBrowserPage(source);
   const opening = context
     .waitForEvent('page', { timeout: 8000 })
     .catch((cause) => {
@@ -1211,6 +1215,35 @@ try {
     assert.equal(extension, fixtureId);
     const consentUrl = `chrome-extension://${extension}/connect.html`;
     const consentKey = 'browser-connection-dashboard-consent-v1';
+
+    await context.route('https://app.short.io/**', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: `
+        <button data-testid="configure" onclick="document.querySelector('dialog').showModal(); document.querySelector('dialog').setAttribute('data-open', '')">Configure</button>
+        <dialog data-testid="domain-configure-dialog">
+          <button onclick="window.open('https://dns-provider.example/decision')">Confirm</button>
+        </dialog>`,
+      }),
+    );
+    await context.route('https://dns-provider.example/decision', (route) =>
+      route.fulfill({ body: 'Review DNS changes' }),
+    );
+    await source.goto('https://app.short.io/users/dashboard/42/links');
+    const tabsBeforeShortIo = context.pages().length;
+    await focusBrowserPage(source);
+    await exec('xdotool', ['key', '--clearmodifiers', 'alt+shift+y']);
+    const shortIoConfirm = source.getByRole('button', { name: 'Confirm' });
+    await shortIoConfirm.waitFor();
+    assert.equal(context.pages().length, tabsBeforeShortIo);
+    const [shortIoReview] = await Promise.all([
+      context.waitForEvent('page'),
+      shortIoConfirm.click(),
+    ]);
+    await shortIoReview.waitForURL('https://dns-provider.example/decision');
+    await shortIoReview.close();
+    console.log('PASS: Short.io toolbar opens the native confirmation.');
+
     await source.goto(provider + route);
 
     // A disclosure belongs to the project active when the user clicked.
